@@ -9,6 +9,7 @@ import Navigation from './components/Navigation';
 import UserAccountMenu from './components/UserAccountMenu';
 import Resources from './components/Resources';
 import Forecast from './components/Forecast';
+import Budget from './components/Budget';
 import Report from './components/Report';
 import Settings from './components/Settings';
 import HomeMonthlyRecap from './components/HomeMonthlyRecap';
@@ -35,7 +36,7 @@ function App() {
   useEffect(() => {
     if (!isAuthEnabled() || !auth || auth.accessLoading) return;
     if (!auth.canTab(activeTab)) {
-      const fallback: Tab[] = ['home', 'resources', 'forecast', 'report', 'settings'];
+      const fallback: Tab[] = ['home', 'resources', 'forecast', 'budget', 'report', 'settings'];
       const allowed = fallback.find((t) => auth.canTab(t));
       if (allowed) setActiveTab(allowed);
     }
@@ -58,6 +59,8 @@ function App() {
         return <Resources />;
       case 'forecast':
         return <Forecast />;
+      case 'budget':
+        return <Budget />;
       case 'report':
         return <Report />;
       case 'settings':

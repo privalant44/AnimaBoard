@@ -7,6 +7,7 @@ import SettingsDiagnosticsPanel from './settings/SettingsDiagnosticsPanel';
 import SettingsBatchLogsPanel from './settings/SettingsBatchLogsPanel';
 import SettingsUsersPanel from './settings/SettingsUsersPanel';
 import SettingsTreasuryPlanPanel from './settings/SettingsTreasuryPlanPanel';
+import SettingsBudgetPanel from './settings/SettingsBudgetPanel';
 import './Settings.css';
 
 interface SettingsProps {
@@ -14,7 +15,7 @@ interface SettingsProps {
   currentLogo: string | null;
 }
 
-type SettingsView = 'hub' | 'data-sync' | 'diagnostics' | 'batch-logs' | 'users' | 'treasury-plan';
+type SettingsView = 'hub' | 'data-sync' | 'diagnostics' | 'batch-logs' | 'users' | 'treasury-plan' | 'budget';
 
 const Settings: React.FC<SettingsProps> = ({ onLogoChange, currentLogo }) => {
   const auth = useAuth();
@@ -84,6 +85,16 @@ const Settings: React.FC<SettingsProps> = ({ onLogoChange, currentLogo }) => {
     );
   }
 
+  if (view === 'budget') {
+    return (
+      <div className="settings-page">
+        <div className="settings-container">
+          <SettingsBudgetPanel onBack={() => setView('hub')} />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <PageShell
       title="Paramètres"
@@ -108,6 +119,10 @@ const Settings: React.FC<SettingsProps> = ({ onLogoChange, currentLogo }) => {
           <button type="button" className="settings-hub-card" onClick={() => setView('treasury-plan')}>
             <span className="settings-hub-card-icon" aria-hidden="true">{'\u{1F4B0}'}</span>
             <span className="settings-hub-card-title">Plan de trésorerie</span>
+          </button>
+          <button type="button" className="settings-hub-card" onClick={() => setView('budget')}>
+            <span className="settings-hub-card-icon" aria-hidden="true">{'\u{1F4CA}'}</span>
+            <span className="settings-hub-card-title">Budget</span>
           </button>
           {canManageUsers && (
             <button

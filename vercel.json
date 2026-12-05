@@ -23,6 +23,7 @@
     { "source": "/api/boondmanager/sync/:path*", "destination": "/api/boondmanager/sync?route=:path*" },
     { "source": "/api/timesheets-reset", "destination": "/api/boondmanager/sync?route=timesheets-reset" },
     { "source": "/api/settings/:path*", "destination": "/api/settings?route=:path*" },
+    { "source": "/api/budget/:path*", "destination": "/api/budget?route=:path*" },
     { "source": "/api/data/forecast-times", "destination": "/api/data/forecast-times.json" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]

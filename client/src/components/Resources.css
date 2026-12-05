@@ -1,3 +1,15 @@
+.resource-salary {
+  display: grid;
+  gap: 0.15rem;
+  margin-top: 0.55rem;
+  color: var(--res-muted);
+  font-size: 0.76rem;
+}
+
+.resource-salary > strong {
+  color: var(--res-teal);
+  font-size: 0.88rem;
+}
 /* Palette Anima Neo — complète les tokens globaux */
 .resources-panel {
   --res-teal: var(--anima-teal);

@@ -18,6 +18,7 @@ interface Resource {
   tempsTravail?: string; // Temps de travail pour contrats temps partiel
   statutFeu?: 'vert' | 'orange' | 'rouge' | ''; // Statut feu (vert/orange/rouge)
   commentaires?: string; // Commentaires liés au statut
+  grossMonthlySalary?: number | null;
 }
 
 type SortField = 'nom' | 'prenom' | 'type' | 'statut' | null;
@@ -217,6 +218,8 @@ const Resources: React.FC = () => {
         // Afficher uniquement les libellés issus du dictionnaire (ou N/A)
         type: r.typeLabel || 'N/A',
         statut: r.stateLabel || undefined,
+        grossMonthlySalary:
+          r.grossMonthlySalary != null ? Number(r.grossMonthlySalary) : null,
         // Les champs tempsTravail / statutFeu / commentaires restent gérés par resourcesMetadata pour l’instant
       }));
 
@@ -615,6 +618,30 @@ const Resources: React.FC = () => {
                                 />
                               </label>
                             )}
+                            <div className="resource-salary">
+                              <span>Salaire brut mensuel</span>
+                              <strong>
+                                {resource.grossMonthlySalary != null
+                                  ? resource.grossMonthlySalary.toLocaleString('fr-FR', {
+                                      style: 'currency',
+                                      currency: 'EUR',
+                                      maximumFractionDigits: 0,
+                                    })
+                                  : 'Non renseigné'}
+                              </strong>
+                              <span>
+                                Salaire brut annuel :{' '}
+                                <strong>
+                                  {resource.grossMonthlySalary != null
+                                    ? (resource.grossMonthlySalary * 12).toLocaleString('fr-FR', {
+                                        style: 'currency',
+                                        currency: 'EUR',
+                                        maximumFractionDigits: 0,
+                                      })
+                                    : '—'}
+                                </strong>
+                              </span>
+                            </div>
                           </td>
                           <td className="col-suivi">
                             <div className="resource-suivi-fields">

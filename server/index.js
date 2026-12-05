@@ -55,6 +55,7 @@ try {
   app.use('/api/data', dataRoutes);
   app.use('/api/batch-sync', batchSyncRoutes);
   app.use('/api/settings', require('./routes/settings'));
+  app.use('/api/budget', require('./routes/budget'));
 
   // POST /api/timesheets-reset : vide KV puis recharge périodes n-1 et n
   app.post('/api/timesheets-reset', async (req, res) => {

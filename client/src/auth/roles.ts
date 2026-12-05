@@ -13,6 +13,7 @@ export const PERMISSIONS = {
   TAB_HOME: 'tab:home',
   TAB_RESOURCES: 'tab:resources',
   TAB_FORECAST: 'tab:forecast',
+  TAB_BUDGET: 'tab:budget',
   TAB_REPORT: 'tab:report',
   TAB_SETTINGS: 'tab:settings',
   VIEW_HOME_FINANCIAL: 'view:home:financial',
@@ -39,7 +40,7 @@ export type ViewPermission =
   | typeof PERMISSIONS.VIEW_REPORT_FORECAST
   | typeof PERMISSIONS.VIEW_REPORT_INCOME;
 
-export type AppTab = 'home' | 'resources' | 'forecast' | 'report' | 'settings';
+export type AppTab = 'home' | 'resources' | 'forecast' | 'budget' | 'report' | 'settings';
 
 export type ModuleDefinition = {
   id: number;
@@ -73,6 +74,11 @@ export const MODULES: ModuleDefinition[] = [
   },
   {
     id: 4,
+    label: 'Budget',
+    permissions: [{ key: PERMISSIONS.TAB_BUDGET, label: 'Budget annuel' }],
+  },
+  {
+    id: 5,
     label: 'Rapports',
     permissions: [
       { key: PERMISSIONS.VIEW_REPORT_FORECAST, label: 'Synthèse forecast' },
@@ -80,7 +86,7 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
-    id: 5,
+    id: 6,
     label: 'Administration',
     adminOnly: true,
     permissions: [{ key: PERMISSIONS.TAB_SETTINGS, label: 'Paramètres et administration' }],
@@ -91,6 +97,7 @@ const TAB_PERMISSION: Record<AppTab, Permission> = {
   home: PERMISSIONS.TAB_HOME,
   resources: PERMISSIONS.TAB_RESOURCES,
   forecast: PERMISSIONS.TAB_FORECAST,
+  budget: PERMISSIONS.TAB_BUDGET,
   report: PERMISSIONS.TAB_REPORT,
   settings: PERMISSIONS.TAB_SETTINGS,
 };

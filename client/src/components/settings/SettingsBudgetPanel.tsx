@@ -46,7 +46,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   return (
     <SettingsPanelLayout title="Budget" onBack={onBack}>
       <p className="settings-description">
-        Paramètres annuels des salaires, charges, avantages et objectifs de résultat.
+        Paramètres annuels des salaires, charges et avantages.
       </p>
       <label className="budget-settings-year">
         Année
@@ -57,7 +57,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           <label>
             Taux de charges patronales (%)
             <input type="number" min={0} max={100} step="0.01" value={settings.employerContributionRate} onChange={(e) => updateNumber('employerContributionRate', e.target.value)} />
-            <small>Alimente la catégorie Charges sociales.</small>
+            <small>Indiqué dans le résumé du budget.</small>
           </label>
           <label>
             Taux de charges salariales (%)
@@ -67,22 +67,17 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           <label>
             Taux de prime de vacances (%)
             <input type="number" min={0} max={100} step="0.01" value={settings.vacationBonusRate} onChange={(e) => updateNumber('vacationBonusRate', e.target.value)} />
-            <small>Prime conventionnelle ajoutée en juin sur le brut annuel.</small>
+            <small>Prime conventionnelle ajoutée en juin, égale au taux appliqué au salaire brut mensuel total de ce mois.</small>
           </label>
           <label>
             Taux de charges sociales et fiscales complémentaires (%)
             <input type="number" min={0} max={100} step="0.01" value={settings.socialTaxRate} onChange={(e) => updateNumber('socialTaxRate', e.target.value)} />
-            <small>Provision distincte, classée dans Impôts et taxes.</small>
+            <small>Charges sociales = salaires bruts mensuels × ce taux.</small>
           </label>
           <label>
             Ticket restaurant employeur unitaire (€)
             <input type="number" min={0} step="0.01" value={settings.employerMealTicketAmount} onChange={(e) => updateNumber('employerMealTicketAmount', e.target.value)} />
             <small>Montant × effectif mensuel × 20 tickets.</small>
-          </label>
-          <label>
-            Objectif de REX (% du CA)
-            <input type="number" min={0} max={99.99} step="0.01" value={settings.rexRate} onChange={(e) => updateNumber('rexRate', e.target.value)} />
-            <small>CA budget = charges / (1 − taux de REX).</small>
           </label>
           <label className="budget-settings-check">
             <input type="checkbox" checked={settings.showEmbeddedRevenue} onChange={(e) => setSettings({ ...settings, showEmbeddedRevenue: e.target.checked })} />

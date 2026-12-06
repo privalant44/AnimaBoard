@@ -55,7 +55,7 @@ async function budgetHandler(req, res) {
   if (route === 'salary-import' && req.method === 'POST') {
     return res.status(200).json({
       success: true,
-      ...(await importMonthlySalaries(req.body?.rows || [])),
+      ...(await importMonthlySalaries(req.body?.rows || [], req.body?.effectiveDate)),
     });
   }
   return res.status(404).json({ success: false, error: `Route Budget inconnue: ${route}` });

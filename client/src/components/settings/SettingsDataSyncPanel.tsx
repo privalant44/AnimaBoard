@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import readXlsxFile from 'read-excel-file/browser';
+import { readSheet } from 'read-excel-file/browser';
 import { apiFetch, parseApiJson } from '../../api';
 import { dispatchDataRefresh } from '../../dataRefresh';
 import { useAuth } from '../../auth/AuthProvider';
@@ -56,6 +56,11 @@ const SettingsDataSyncPanel: React.FC<SettingsDataSyncPanelProps> = ({ onBack, o
   const [resettingTimesheets, setResettingTimesheets] = useState(false);
   const [runningBatch, setRunningBatch] = useState(false);
   const [importingSalaries, setImportingSalaries] = useState(false);
+  const [salaryEffectiveDate, setSalaryEffectiveDate] = useState(() => {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 10);
+  });
   const [runResult, setRunResult] = useState<{ success: boolean; message: string; steps?: StepSummary[] } | null>(null);
   const [syncResult, setSyncResult] = useState<{
     type: 'resources' | 'deliveries' | 'timesheets' | 'timesheets-reset' | 'absences' | 'dictionary' | 'besoins' | 'salaries' | null;
@@ -455,31 +460,34 @@ const SettingsDataSyncPanel: React.FC<SettingsDataSyncPanelProps> = ({ onBack, o
     setImportingSalaries(true);
     setSyncResult(null);
     try {
+      if (!salaryEffectiveDate) throw new Error('Choisissez la date d’effet des salaires.');
       let rawRows: unknown[][];
       if (file.name.toLowerCase().endsWith('.csv')) {
-        rawRows = (await file.text())
-          .split(/\r?\n/)
-          .filter(Boolean)
-          .map((line) => line.split(';'));
+        const lines = (await file.text()).split(/\r?\n/).filter(Boolean);
+        const separator = (lines[0]?.match(/;/g) || []).length >= (lines[0]?.match(/,/g) || []).length
+          ? ';'
+          : ',';
+        rawRows = lines.map((line) => line.split(separator));
       } else {
-        rawRows = (await readXlsxFile(file)) as unknown as unknown[][];
+        rawRows = (await readSheet(file)) as unknown as unknown[][];
       }
-      const first = String(rawRows[0]?.[0] || '').toLowerCase();
-      const rows = (first.includes('collaborateur') ? rawRows.slice(1) : rawRows)
+      const rows = rawRows
+        .slice(1)
         .map((row) => ({
-          collaborator: String(row[0] || '').trim(),
-          salary: Number(String(row[1] || '').replace(/\s/g, '').replace(',', '.')),
+          lastName: String(row?.[0] || '').trim(),
+          firstName: String(row?.[1] || '').trim(),
+          salary: Number(String(row?.[2] || '').replace(/\s/g, '').replace(',', '.')),
         }))
-        .filter((row) => row.collaborator);
+        .filter((row) => row.lastName || row.firstName || row.salary);
       const response = await apiFetch('/api/budget/salary-import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows }),
+        body: JSON.stringify({ effectiveDate: salaryEffectiveDate, rows }),
       });
       const body = await response.json();
       if (!response.ok || !body.success) throw new Error(body.error || 'Import impossible');
       const details = [
-        `${body.updated} salaire(s) mis à jour`,
+        `${body.deleted || 0} salaire(s) supprimé(s), puis ${body.updated} importé(s) au ${salaryEffectiveDate}`,
         body.unmatched?.length ? `${body.unmatched.length} collaborateur(s) introuvable(s)` : '',
         body.ambiguous?.length ? `${body.ambiguous.length} correspondance(s) ambiguë(s)` : '',
       ].filter(Boolean).join(' — ');
@@ -585,17 +593,30 @@ const SettingsDataSyncPanel: React.FC<SettingsDataSyncPanelProps> = ({ onBack, o
               {syncingResources ? '⏳ Actualisation en cours…' : '🔄 Actualiser les ressources'}
             </button>
 
-            <label className="sync-button sync-button--sync settings-file-button">
-              {importingSalaries ? '⏳ Import en cours…' : '💶 Importer les salaires bruts mensuels'}
-              <input
-                type="file"
-                accept=".xlsx,.csv"
-                onChange={importSalaries}
-                disabled={isBusy}
-              />
-            </label>
+            <div className="salary-import-row">
+              <label className="sync-data-range-field">
+                <span className="sync-data-range-label">Date d’effet</span>
+                <input
+                  type="date"
+                  className="sync-data-range-input"
+                  value={salaryEffectiveDate}
+                  onChange={(event) => setSalaryEffectiveDate(event.target.value)}
+                  disabled={isBusy}
+                />
+              </label>
+              <label className="sync-button sync-button--sync settings-file-button">
+                {importingSalaries ? '⏳ Import en cours…' : '💶 Importer les salaires bruts mensuels'}
+                <input
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={importSalaries}
+                  disabled={isBusy || !salaryEffectiveDate}
+                />
+              </label>
+            </div>
             <p className="sync-data-range-hint">
-              Fichier dédié à deux colonnes : collaborateur ; salaire. Seul le salaire brut mensuel est modifié.
+              Fichier : NOM, PRENOM, SALAIRE BRUT. La première ligne est ignorée.
+              L’import remplace tous les salaires déjà enregistrés à cette date d’effet.
             </p>
 
             <button

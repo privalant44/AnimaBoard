@@ -619,28 +619,15 @@ const Resources: React.FC = () => {
                               </label>
                             )}
                             <div className="resource-salary">
-                              <span>Salaire brut mensuel</span>
                               <strong>
                                 {resource.grossMonthlySalary != null
-                                  ? resource.grossMonthlySalary.toLocaleString('fr-FR', {
+                                  ? (resource.grossMonthlySalary * 12).toLocaleString('fr-FR', {
                                       style: 'currency',
                                       currency: 'EUR',
                                       maximumFractionDigits: 0,
                                     })
                                   : 'Non renseigné'}
                               </strong>
-                              <span>
-                                Salaire brut annuel :{' '}
-                                <strong>
-                                  {resource.grossMonthlySalary != null
-                                    ? (resource.grossMonthlySalary * 12).toLocaleString('fr-FR', {
-                                        style: 'currency',
-                                        currency: 'EUR',
-                                        maximumFractionDigits: 0,
-                                      })
-                                    : '—'}
-                                </strong>
-                              </span>
                             </div>
                           </td>
                           <td className="col-suivi">

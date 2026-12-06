@@ -13,13 +13,14 @@ import './Settings.css';
 interface SettingsProps {
   onLogoChange: (logoUrl: string) => void;
   currentLogo: string | null;
+  initialBudgetYear?: number | null;
 }
 
 type SettingsView = 'hub' | 'data-sync' | 'diagnostics' | 'batch-logs' | 'users' | 'treasury-plan' | 'budget';
 
-const Settings: React.FC<SettingsProps> = ({ onLogoChange, currentLogo }) => {
+const Settings: React.FC<SettingsProps> = ({ onLogoChange, currentLogo, initialBudgetYear }) => {
   const auth = useAuth();
-  const [view, setView] = useState<SettingsView>('hub');
+  const [view, setView] = useState<SettingsView>(initialBudgetYear != null ? 'budget' : 'hub');
   const [batchLogsBackView, setBatchLogsBackView] = useState<SettingsView>('hub');
   const canManageUsers = !auth || auth.can(PERMISSIONS.USERS_MANAGE);
 
@@ -89,7 +90,7 @@ const Settings: React.FC<SettingsProps> = ({ onLogoChange, currentLogo }) => {
     return (
       <div className="settings-page">
         <div className="settings-container">
-          <SettingsBudgetPanel onBack={() => setView('hub')} />
+          <SettingsBudgetPanel onBack={() => setView('hub')} initialYear={initialBudgetYear ?? undefined} />
         </div>
       </div>
     );

@@ -10,6 +10,13 @@ const {
   budgetMonthsForInput,
   salaryAtDate,
   monthEndIso,
+  normalizeSimulationName,
+  normalizeSimulationHire,
+  monthlySimulationImpact,
+  buildMonthCharges,
+  yearOverYearPercent,
+  isClosedComparisonMonth,
+  buildPriorYearComparison,
 } = require('../lib/budgetService');
 
 test('normalise les accents, la ponctuation et la casse des libellés métier', () => {
@@ -102,6 +109,118 @@ test('retient le dernier salaire dont la date est antérieure à la fin du mois'
   assert.equal(salaryAtDate(rates, monthEndIso(2027, 6)), 3000);
   assert.equal(salaryAtDate(rates, monthEndIso(2027, 7)), 3300);
   assert.equal(salaryAtDate(rates, '2026-12-31'), 0);
+});
+
+test('applique une embauche de consultants facturables du mois de départ à décembre', () => {
+  const impact = monthlySimulationImpact([
+    { startMonth: 10, grossMonthlySalary: 4000, headcount: 2 },
+    { startMonth: 12, grossMonthlySalary: 5000, headcount: 1 },
+  ]);
+  assert.equal(impact.extraHeadcount[8], 0);
+  assert.equal(impact.extraGross[8], 0);
+  assert.equal(impact.extraHeadcount[9], 2);
+  assert.equal(impact.extraGross[9], 8000);
+  assert.equal(impact.extraHeadcount[10], 2);
+  assert.equal(impact.extraGross[10], 8000);
+  assert.equal(impact.extraHeadcount[11], 3);
+  assert.equal(impact.extraGross[11], 13000);
+});
+
+test('normalise le nom et l’embauche d’une simulation', () => {
+  assert.equal(normalizeSimulationName('  Plan   A  '), 'Plan A');
+  assert.throws(() => normalizeSimulationName('   '), /nom/);
+  assert.throws(() => normalizeSimulationHire({ startMonth: 0, grossMonthlySalary: 1000 }), /Mois/);
+  assert.throws(() => normalizeSimulationHire({ startMonth: 3, grossMonthlySalary: 0 }), /salaire/);
+  assert.throws(() => normalizeSimulationHire({ startMonth: 3, grossMonthlySalary: 1000, headcount: 0 }), /nombre/);
+  const hire = normalizeSimulationHire({
+    startMonth: '4',
+    grossMonthlySalary: '4 500,50',
+    headcount: '3',
+  });
+  assert.equal(hire.label, 'Consultant facturable');
+  assert.equal(hire.startMonth, 4);
+  assert.equal(hire.grossMonthlySalary, 4500.5);
+  assert.equal(hire.headcount, 3);
+});
+
+test('ajoute la prime de vacances uniquement au brut de juin', () => {
+  const settings = {
+    vacationBonusRate: 10,
+    socialTaxRate: 0,
+    employerMealTicketAmount: 0,
+    rexRate: 0,
+  };
+  const manual = { external_purchases: 0, taxes: 0, salaries: 0, social_charges: 0 };
+  const beforeArrival = buildMonthCharges(1000, 1, 6, manual, settings);
+  const afterArrival = buildMonthCharges(1000, 1, 7, manual, settings);
+  assert.equal(beforeArrival.categories.salaries, 1100);
+  assert.equal(afterArrival.categories.salaries, 1000);
+});
+
+test('compare un total annuel à l’année précédente en pourcentage', () => {
+  assert.equal(yearOverYearPercent(1100, 1000), 10);
+  assert.equal(yearOverYearPercent(900, 1000), -10);
+  assert.equal(yearOverYearPercent(500, 0), null);
+  assert.equal(yearOverYearPercent(0, -200), 100);
+});
+
+test('compare les mois passés au compte de résultat et les mois restants au prévisionnel', () => {
+  const now = new Date('2026-12-06T12:00:00');
+  assert.equal(isClosedComparisonMonth(2026, 11, now), true);
+  assert.equal(isClosedComparisonMonth(2026, 12, now), false);
+  assert.equal(isClosedComparisonMonth(2025, 12, now), true);
+  assert.equal(isClosedComparisonMonth(2027, 1, now), false);
+
+  const comparison = buildPriorYearComparison(
+    {
+      year: 2026,
+      lines: [
+        { account: '604', category: 'external_purchases', month: 6 },
+        { account: '641600', category: 'salaries', month: 6 },
+      ],
+    },
+    [
+      {
+        month: '2026-06',
+        produits: 1000,
+        charges: 820,
+        resultat: 180,
+        ca_anima_neo: 700,
+        ca_sous_traitance: 250,
+        by_account: {
+          '6411': { charges: 400 },
+          '64115': { charges: 50 },
+          '6413': { charges: 40 },
+          '6416': { charges: 20 },
+          '6451': { charges: 100 },
+          '647': { charges: 20 },
+          '635111': { charges: 30 },
+          '604': { charges: 160 },
+        },
+      },
+    ],
+    now
+  );
+
+  const june = comparison.months[5];
+  assert.equal(june.source, 'actual');
+  assert.equal(june.caBudget, 1000);
+  assert.equal(june.embeddedRevenue, 950);
+  assert.equal(june.totalExpenses, 820);
+  assert.equal(june.resultat, 180);
+  assert.equal(june.accounts['641100'], 450);
+  assert.equal(june.accounts['641300'], 40);
+  assert.equal(june.accounts['salary-641600'], 20);
+  assert.equal(june.accounts['645100'], 100);
+  assert.equal(june.accounts['647000'], 20);
+  assert.equal(june.accounts['tax-6351110'], 30);
+  assert.equal(june.accounts['external-604'], 160);
+  assert.equal(june.groups.salaries, 510);
+  assert.equal(june.groups.social, 120);
+  assert.equal(june.groups.taxes, 30);
+  assert.equal(june.groups.external, 160);
+  assert.equal(comparison.months[0].source, 'forecast');
+  assert.equal(comparison.months[11].source, 'forecast');
 });
 
 test('reporte une charge mensuelle du mois choisi jusqu’à décembre', () => {

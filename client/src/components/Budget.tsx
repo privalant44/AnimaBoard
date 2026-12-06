@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { readSheet } from 'read-excel-file/browser';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch } from '../api';
+import { useAuth } from '../auth/AuthProvider';
+import { isAuthEnabled } from '../auth/msalConfig';
 import PageShell from './PageShell';
 import './Budget.css';
 
@@ -28,7 +29,10 @@ interface BudgetData {
     totalExpenses: number;
     caBudget: number;
     embeddedRevenue: number;
-    headcount: { count: number; frozen: boolean };
+    headcount: { count: number; frozen: boolean; simulated?: number };
+    simulatedGrossSalary?: number;
+    baselineTotalExpenses?: number;
+    baselineCaBudget?: number;
     grossSalary?: number;
     generated?: Record<CategoryKey, number>;
   }>;
@@ -44,7 +48,45 @@ interface BudgetData {
     eligibleResourceCount: number;
     monthlyGrossSalary: number;
     annualGrossSalary: number;
+    simulatedConsultantCount?: number;
+    simulatedAnnualGrossSalary?: number;
   };
+  priorYear?: {
+    year: number;
+    settings: BudgetData['settings'];
+    months: BudgetData['months'];
+    lines: BudgetData['lines'];
+    payroll: BudgetData['payroll'];
+    comparison?: {
+      months: Array<{
+        month: number;
+        source: 'actual' | 'forecast';
+        caBudget?: number;
+        embeddedRevenue?: number;
+        totalExpenses?: number;
+        resultat?: number;
+        groups?: Partial<Record<'external' | 'salaries' | 'social' | 'taxes', number>>;
+        accounts?: Record<string, number>;
+      }>;
+    } | null;
+  } | null;
+  simulationsAvailable?: boolean;
+  simulations?: BudgetSimulation[];
+  activeSimulationId?: number | null;
+}
+
+interface BudgetSimulationHire {
+  id: number;
+  label: string;
+  startMonth: number;
+  grossMonthlySalary: number;
+  headcount: number;
+}
+
+interface BudgetSimulation {
+  id: number;
+  name: string;
+  hires: BudgetSimulationHire[];
 }
 
 const MONTHS = ['Jan.', 'Fév.', 'Mars', 'Avr.', 'Mai', 'Juin', 'Juil.', 'Août', 'Sept.', 'Oct.', 'Nov.', 'Déc.'];
@@ -61,6 +103,107 @@ const QUARTERS: ReadonlyArray<{
 
 const euro = (value: number) =>
   value.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+
+function yearOverYearPercent(current: number, previous: number): number | null {
+  if (!Number.isFinite(current) || !Number.isFinite(previous) || previous === 0) return null;
+  return Math.round((((current - previous) / Math.abs(previous)) * 100) * 10) / 10;
+}
+
+type GapSense = 'revenue' | 'charge' | 'neutral';
+type NoticeTone = 'success' | 'info' | 'error';
+type BudgetView = 'pilotage' | 'construction' | 'scenarios' | 'hypotheses';
+
+const GAP_ATTENTION_PERCENT = 5;
+const VIEWS: Array<{ id: BudgetView; label: string; icon: string }> = [
+  {
+    id: 'pilotage',
+    label: 'Pilotage',
+    icon: 'M3 6a3 3 0 0 1 3-3h2.25a3 3 0 0 1 3 3v2.25a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6Zm9.75 0a3 3 0 0 1 3-3H18a3 3 0 0 1 3 3v2.25a3 3 0 0 1-3 3h-2.25a3 3 0 0 1-3-3V6ZM3 15.75a3 3 0 0 1 3-3h2.25a3 3 0 0 1 3 3V18a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-2.25Zm9.75 0a3 3 0 0 1 3-3H18a3 3 0 0 1 3 3V18a3 3 0 0 1-3 3h-2.25a3 3 0 0 1-3-3v-2.25Z',
+  },
+  {
+    id: 'construction',
+    label: 'Construction',
+    icon: 'M12.378 1.602a.75.75 0 0 0-.756 0L3 6.632l9 5.25 9-5.25-8.622-5.03ZM21.75 7.93l-9 5.25v9l8.628-5.032a.75.75 0 0 0 .372-.648V7.93ZM11.25 22.18v-9l-9-5.25v8.57a.75.75 0 0 0 .372.648l8.628 5.033Z',
+  },
+  {
+    id: 'scenarios',
+    label: 'Scénarios',
+    icon: 'M7.5 3.375c0-1.036.84-1.875 1.875-1.875h.375a3.75 3.75 0 0 1 3.75 3.75v1.875C13.5 8.161 14.34 9 15.375 9h1.875A3.75 3.75 0 0 1 21 12.75v3.375C21 17.16 20.16 18 19.125 18h-9.75A1.875 1.875 0 0 1 7.5 16.125V3.375ZM15 5.25a5.23 5.23 0 0 0-1.279-3.434 9.768 9.768 0 0 1 6.963 6.963A5.23 5.23 0 0 0 17.25 7.5h-1.875A.375.375 0 0 1 15 7.125V5.25ZM4.875 6H6v10.125A3.375 3.375 0 0 0 9.375 19.5H16.5v1.125c0 1.035-.84 1.875-1.875 1.875h-9.75A1.875 1.875 0 0 1 3 20.625V7.875C3 6.839 3.84 6 4.875 6Z',
+  },
+  {
+    id: 'hypotheses',
+    label: 'Hypothèses',
+    icon: 'M12 .75a8.25 8.25 0 0 0-4.135 15.39c.513.502.865 1.168.865 1.86v.375a1.5 1.5 0 0 0 1.5 1.5h3.54a1.5 1.5 0 0 0 1.5-1.5v-.375c0-.692.352-1.358.865-1.86A8.25 8.25 0 0 0 12 .75ZM9.75 21a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-4.5Z',
+  },
+];
+const NOMINAL_ICON =
+  'M12 2.25a9.75 9.75 0 1 0 0 19.5 9.75 9.75 0 1 0 0-19.5Zm0 4.5a5.25 5.25 0 1 1 0 10.5 5.25 5.25 0 1 1 0-10.5Zm0 3a2.25 2.25 0 1 0 0 4.5 2.25 2.25 0 1 0 0-4.5Z';
+
+function BudgetViewIcon({ d, hole = false }: { d: string; hole?: boolean }) {
+  return (
+    <svg className="budget-view-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d={d} fillRule={hole ? 'evenodd' : undefined} />
+    </svg>
+  );
+}
+
+function currentQuarterKey(now = new Date()) {
+  return QUARTERS[Math.floor(now.getMonth() / 3)].key;
+}
+
+function signedEuro(value: number) {
+  const amount = Math.abs(value).toLocaleString('fr-FR', {
+    style: 'currency',
+    currency: 'EUR',
+    maximumFractionDigits: 0,
+  });
+  if (value > 0) return `+${amount}`;
+  if (value < 0) return `−${amount}`;
+  return amount;
+}
+
+function percentLabel(current: number, previous: number) {
+  const percent = yearOverYearPercent(current, previous);
+  if (percent == null) return '—';
+  const sign = percent > 0 ? '+' : '';
+  return `${sign}${percent.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
+}
+
+function gapTone(sense: GapSense, euros: number) {
+  if (euros === 0 || sense === 'neutral') return 'flat';
+  if (sense === 'revenue') return euros > 0 ? 'favorable' : 'tension';
+  return euros > 0 ? 'tension' : 'favorable';
+}
+
+function gapSummary(current: number, previous: number | null, sense: GapSense) {
+  if (previous == null) return <span className="budget-gap-inline">—</span>;
+  const euros = current - previous;
+  return (
+    <span className={`budget-gap-inline budget-gap-cell--${gapTone(sense, euros)}`}>
+      {percentLabel(current, previous)} · {signedEuro(euros)}
+    </span>
+  );
+}
+
+function gapCells(current: number, previous: number | null, sense: GapSense) {
+  if (previous == null) {
+    return (
+      <>
+        <td className="budget-prior-cell">—</td>
+        <td className="budget-prior-cell">—</td>
+      </>
+    );
+  }
+  const euros = current - previous;
+  const tone = gapTone(sense, euros);
+  const className = `budget-prior-cell budget-gap-cell budget-gap-cell--${tone}`;
+  return (
+    <>
+      <td className={className}>{percentLabel(current, previous)}</td>
+      <td className={className}>{signedEuro(euros)}</td>
+    </>
+  );
+}
 
 const ACCOUNT_LABELS: Record<string, string> = {
   '641100': 'Salaires',
@@ -198,64 +341,301 @@ function amountsByAccount(lines: BudgetData['lines'], included: (line: BudgetDat
   return grouped;
 }
 
-type ImportedLineGroup = BudgetData['lines'][number] & { ids: number[]; months: number[] };
+function apiError(
+  body: { error?: string; errorDetail?: string; message?: string },
+  fallback: string
+) {
+  return body.errorDetail || body.message || body.error || fallback;
+}
 
-function groupImportedLines(lines: BudgetData['lines']): ImportedLineGroup[] {
-  const grouped = new Map<string, ImportedLineGroup>();
-  lines.forEach((line) => {
-    const key = `${line.category}|${line.account}|${line.accountLabel}|${line.amount}`;
-    const current = grouped.get(key);
-    if (current) {
-      current.ids.push(line.id);
-      current.months.push(line.month);
-      return;
+function BudgetScenarioPanel({
+  year,
+  data,
+  selectedId,
+  onSelect,
+  onChanged,
+  setNotice,
+}: {
+  year: number;
+  data: BudgetData;
+  selectedId: string;
+  onSelect: (simulationId: string) => void;
+  onChanged: () => Promise<void>;
+  setNotice: (text: string, tone: NoticeTone) => void;
+}) {
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [label, setLabel] = useState('');
+  const [startMonth, setStartMonth] = useState(1);
+  const [salary, setSalary] = useState('');
+  const [headcount, setHeadcount] = useState('1');
+  const [saving, setSaving] = useState(false);
+  const simulations = data.simulations || [];
+  const active = simulations.find((simulation) => String(simulation.id) === selectedId) || null;
+  const showCreate = creating || simulations.length === 0;
+
+  const startCreate = () => {
+    setCreating(true);
+    setName('');
+  };
+
+  const selectNominal = () => {
+    onSelect('');
+  };
+
+  const createSimulation = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const response = await apiFetch('/api/budget/simulations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ year, name }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body.success) throw new Error(apiError(body, 'Création impossible'));
+      onSelect(String(body.data.id));
+      setName('');
+      setCreating(false);
+      setNotice(`Simulation « ${body.data.name} » créée. Ajoutez des embauches.`, 'success');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Création impossible', 'error');
+    } finally {
+      setSaving(false);
     }
-    grouped.set(key, { ...line, ids: [line.id], months: [line.month] });
-  });
-  return Array.from(grouped.values());
+  };
+
+  const addHire = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!active) return;
+    setSaving(true);
+    try {
+      const response = await apiFetch(`/api/budget/simulations/${active.id}/hires`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          year,
+          label,
+          startMonth,
+          grossMonthlySalary: Number(salary.replace(/\s/g, '').replace(',', '.')),
+          headcount: Number(headcount),
+        }),
+      });
+      const body = await response.json();
+      if (!response.ok || !body.success) throw new Error(apiError(body, 'Embauche impossible'));
+      setLabel('');
+      setSalary('');
+      setHeadcount('1');
+      await onChanged();
+      setNotice(
+        `${body.data.headcount} consultant${body.data.headcount > 1 ? 's' : ''} facturable${body.data.headcount > 1 ? 's' : ''} ajouté${body.data.headcount > 1 ? 's' : ''} à partir de ${MONTHS[body.data.startMonth - 1]}.`,
+        'success'
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Embauche impossible', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeHire = async (hire: BudgetSimulationHire) => {
+    if (!active) return;
+    const hireLabel = hire.label || 'cette embauche';
+    if (!window.confirm(`Retirer l’embauche « ${hireLabel} » ?`)) return;
+    setSaving(true);
+    try {
+      const response = await apiFetch(`/api/budget/hires/${hire.id}?year=${year}`, { method: 'DELETE' });
+      const body = await response.json();
+      if (!response.ok || !body.success) throw new Error(apiError(body, 'Suppression impossible'));
+      await onChanged();
+      setNotice(`Embauche « ${hire.label || 'sans libellé'} » retirée.`, 'success');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Suppression impossible', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeSimulation = async () => {
+    if (!active) return;
+    if (!window.confirm(`Supprimer la simulation « ${active.name} » et ses embauches ?`)) return;
+    setSaving(true);
+    try {
+      const response = await apiFetch(`/api/budget/simulations/${active.id}?year=${year}`, {
+        method: 'DELETE',
+      });
+      const body = await response.json();
+      if (!response.ok || !body.success) throw new Error(apiError(body, 'Suppression impossible'));
+      onSelect('');
+      setName('');
+      setCreating(false);
+      setNotice(`Simulation « ${active.name} » supprimée.`, 'success');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Suppression impossible', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="budget-scenario-panel" aria-label="Simulations d’embauche" data-testid="budget-simulation-panel">
+      <h2>Simulations d’embauche</h2>
+      {data.simulationsAvailable === false && (
+        <div className="budget-message budget-message--info" role="status">
+          Les simulations ne sont pas encore disponibles. Appliquez la migration budget_simulations.
+        </div>
+      )}
+      <button
+        type="button"
+        className="budget-new-simulation"
+        onClick={startCreate}
+        disabled={saving || data.simulationsAvailable === false}
+      >
+        Nouvelle simulation
+      </button>
+      <div className="budget-simulation-list" role="listbox" aria-label="Simulations">
+        <button
+          type="button"
+          className={selectedId ? '' : 'is-active'}
+          aria-pressed={!selectedId}
+          data-testid="budget-nominal"
+          onClick={selectNominal}
+        >
+          <span>Nominal</span>
+          <small>Budget sans embauche simulée</small>
+        </button>
+        {simulations.map((simulation) => (
+          <button
+            type="button"
+            key={simulation.id}
+            className={active?.id === simulation.id ? 'is-active' : ''}
+            aria-pressed={active?.id === simulation.id}
+            onClick={() => {
+              setCreating(false);
+              onSelect(String(simulation.id));
+            }}
+          >
+            <span>{simulation.name}</span>
+            <small>
+              {simulation.hires.length} embauche{simulation.hires.length > 1 ? 's' : ''}
+            </small>
+          </button>
+        ))}
+      </div>
+      {showCreate && (
+        <form onSubmit={createSimulation} className="budget-simulation-create">
+          <input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Nom de la nouvelle simulation"
+            aria-label="Nom de la nouvelle simulation"
+            maxLength={80}
+            required
+            disabled={saving || data.simulationsAvailable === false}
+          />
+          <button
+            type="submit"
+            className={simulations.length > 0 ? 'is-secondary' : ''}
+            disabled={saving || data.simulationsAvailable === false}
+          >
+            Créer
+          </button>
+        </form>
+      )}
+      {active && (
+        <>
+          <div className="budget-simulation-hires">
+            {active.hires.length === 0 ? (
+              <p className="budget-help">Aucune embauche dans cette simulation.</p>
+            ) : (
+              <div className="budget-lines">
+                {active.hires.map((hire) => (
+                  <div key={hire.id}>
+                    <span>
+                      {MONTHS[hire.startMonth - 1]} → décembre · {hire.label}
+                      {hire.headcount > 1 ? ` × ${hire.headcount}` : ''}
+                    </span>
+                    <strong>{euro(hire.grossMonthlySalary)} / mois</strong>
+                    <button
+                      type="button"
+                      onClick={() => void removeHire(hire)}
+                      disabled={saving}
+                      aria-label={`Retirer ${hire.label || 'cette embauche'}`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <form onSubmit={addHire} className="budget-hire-form" data-testid="budget-hire-form">
+            <input
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+              placeholder="Libellé, ex. Consultant senior"
+              maxLength={80}
+              disabled={saving}
+            />
+            <select
+              value={startMonth}
+              onChange={(event) => setStartMonth(Number(event.target.value))}
+              aria-label="Mois d’arrivée"
+              disabled={saving}
+            >
+              {MONTHS.map((monthLabel, index) => (
+                <option value={index + 1} key={monthLabel}>
+                  À partir de {monthLabel}
+                </option>
+              ))}
+            </select>
+            <input
+              value={salary}
+              onChange={(event) => setSalary(event.target.value)}
+              inputMode="decimal"
+              placeholder="Salaire brut mensuel €"
+              aria-label="Salaire brut mensuel"
+              required
+              disabled={saving}
+            />
+            <label className="budget-hire-count">
+              Nombre
+              <input
+                value={headcount}
+                onChange={(event) => setHeadcount(event.target.value)}
+                inputMode="numeric"
+                min={1}
+                max={100}
+                aria-label="Nombre de consultants"
+                required
+                disabled={saving}
+              />
+            </label>
+            <button type="submit" disabled={saving}>Ajouter l’embauche</button>
+          </form>
+          <button type="button" className="budget-simulation-delete" onClick={() => void removeSimulation()} disabled={saving}>
+            Supprimer cette simulation
+          </button>
+        </>
+      )}
+    </section>
+  );
 }
 
-async function readExpenseFile(file: File) {
-  let rows: unknown[][];
-  if (file.name.toLowerCase().endsWith('.csv')) {
-    const lines = (await file.text()).split(/\r?\n/).filter(Boolean);
-    const separator = (lines[0]?.match(/;/g) || []).length >= (lines[0]?.match(/,/g) || []).length
-      ? ';'
-      : ',';
-    rows = lines.map((line) => line.split(separator));
-  } else {
-    rows = (await readSheet(file)) as unknown as unknown[][];
-  }
-  return rows
-    .slice(1)
-    .map((row) => ({
-      account: String(row?.[0] || '').trim(),
-      accountLabel: String(row?.[1] || '').trim(),
-      amount: Number(String(row?.[2] || 0).replace(/\s/g, '').replace(',', '.')),
-    }))
-    .filter((row) => row.account || row.accountLabel || row.amount);
-}
-
-const Budget: React.FC = () => {
+const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenSettings }) => {
+  const auth = useAuth();
+  const canOpenSettings = !isAuthEnabled() || Boolean(auth?.canTab('settings'));
   const [year, setYear] = useState(new Date().getFullYear() + 1);
+  const [view, setView] = useState<BudgetView>('pilotage');
+  const [simulationId, setSimulationId] = useState('');
   const [data, setData] = useState<BudgetData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState('');
-  const [month, setMonth] = useState(1);
-  const [category, setCategory] = useState<CategoryKey>('external_purchases');
-  const [account, setAccount] = useState('');
-  const [accountLabel, setAccountLabel] = useState('');
-  const [amount, setAmount] = useState('');
-  const [repeatRemainingYear, setRepeatRemainingYear] = useState(false);
-  const [importYear, setImportYear] = useState(new Date().getFullYear() + 1);
-  const [importingExpenses, setImportingExpenses] = useState(false);
+  const [notice, setNoticeState] = useState<{ text: string; tone: NoticeTone } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [rexRateInput, setRexRateInput] = useState('');
-  const [expandedQuarters, setExpandedQuarters] = useState<Record<string, boolean>>({
-    q1: false,
-    q2: false,
-    q3: false,
-    q4: false,
+  const [expandedQuarters, setExpandedQuarters] = useState<Record<string, boolean>>(() => {
+    const current = currentQuarterKey();
+    return { q1: false, q2: false, q3: false, q4: false, [current]: true };
   });
   const [expandedChargeGroups, setExpandedChargeGroups] = useState<Record<string, boolean>>({
     external: false,
@@ -264,23 +644,33 @@ const Budget: React.FC = () => {
     taxes: false,
   });
 
+  const loadedYear = useRef<number | null>(null);
   const fetchBudget = useCallback(async () => {
-    const response = await apiFetch(`/api/budget?year=${year}`);
+    const simulationQuery = simulationId ? `&simulationId=${encodeURIComponent(simulationId)}` : '';
+    const response = await apiFetch(`/api/budget?year=${year}${simulationQuery}`);
     const body = await response.json();
-    if (!response.ok || !body.success) throw new Error(body.error || 'Budget indisponible');
+    if (!response.ok || !body.success) throw new Error(apiError(body, 'Budget indisponible'));
     setData(body.data);
-  }, [year]);
+    loadedYear.current = year;
+  }, [year, simulationId]);
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const keepVisible = loadedYear.current === year;
+    if (keepVisible) setRefreshing(true);
+    else setLoading(true);
     try {
       await fetchBudget();
+      setNoticeState((current) => (current?.tone === 'error' ? null : current));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Erreur de chargement');
+      setNoticeState({
+        text: error instanceof Error ? error.message : 'Erreur de chargement',
+        tone: 'error',
+      });
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  }, [fetchBudget]);
+  }, [fetchBudget, year]);
 
   useEffect(() => {
     if (data) setRexRateInput(String(data.settings.rexRate));
@@ -291,7 +681,7 @@ const Budget: React.FC = () => {
     const next = Number(rexRateInput.replace(',', '.'));
     if (!Number.isFinite(next) || next < 0 || next > 99.99) {
       setRexRateInput(String(data.settings.rexRate));
-      setMessage('Le taux de REX doit être compris entre 0 et 99,99 %.');
+      setNoticeState({ text: 'Le taux de REX doit être compris entre 0 et 99,99 %.', tone: 'error' });
       return 'invalid' as const;
     }
     if (next === Number(data.settings.rexRate)) return 'unchanged' as const;
@@ -309,18 +699,23 @@ const Budget: React.FC = () => {
 
   const refreshBudget = async () => {
     setRefreshing(true);
-    setMessage('Mise à jour du budget…');
+    setNoticeState({ text: 'Mise à jour du budget…', tone: 'info' });
     try {
       const rexResult = await persistRexRate();
       if (rexResult === 'invalid') return;
       await fetchBudget();
-      setMessage(
-        rexResult === 'saved'
-          ? 'Taux de REX enregistré. Budget mis à jour.'
-          : 'Budget mis à jour avec les paramètres enregistrés.'
-      );
+      setNoticeState({
+        text:
+          rexResult === 'saved'
+            ? 'Taux de REX enregistré. Budget mis à jour.'
+            : 'Budget mis à jour avec les paramètres enregistrés.',
+        tone: 'success',
+      });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Mise à jour impossible');
+      setNoticeState({
+        text: error instanceof Error ? error.message : 'Mise à jour impossible',
+        tone: 'error',
+      });
     } finally {
       setRefreshing(false);
     }
@@ -331,91 +726,18 @@ const Budget: React.FC = () => {
       const rexResult = await persistRexRate();
       if (rexResult !== 'saved') return;
       await fetchBudget();
-      setMessage('Taux de REX enregistré.');
+      setNoticeState({ text: 'Taux de REX enregistré.', tone: 'success' });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Enregistrement du REX impossible');
+      setNoticeState({
+        text: error instanceof Error ? error.message : 'Enregistrement du REX impossible',
+        tone: 'error',
+      });
     }
   };
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  const addLines = async (
-    lines: Array<{ account: string; accountLabel: string; amount: number }>,
-    options?: {
-      year?: number;
-      month?: number;
-      category?: CategoryKey;
-      repeatRemainingYear?: boolean;
-      replaceYear?: boolean;
-    }
-  ) => {
-    const response = await apiFetch('/api/budget/lines', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        year: options?.year ?? year,
-        month: options?.month ?? month,
-        category: options?.category ?? category,
-        repeatRemainingYear: options?.repeatRemainingYear ?? repeatRemainingYear,
-        replaceYear: options?.replaceYear === true,
-        lines,
-      }),
-    });
-    const body = await response.json();
-    if (!response.ok || !body.success) throw new Error(body.error || 'Enregistrement impossible');
-    const submittedYear = options?.year ?? year;
-    if (submittedYear === year) await load();
-    else setYear(submittedYear);
-    return body;
-  };
-
-  const submitLine = async (event: React.FormEvent) => {
-    event.preventDefault();
-    try {
-      const body = await addLines([
-        { account, accountLabel, amount: Number(amount.replace(',', '.')) },
-      ]);
-      setMessage(`${body.inserted} ligne(s) ajoutée(s).`);
-      setAccount('');
-      setAccountLabel('');
-      setAmount('');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Erreur');
-    }
-  };
-
-  const importFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setImportingExpenses(true);
-    setMessage(`Import en cours pour ${importYear}…`);
-    try {
-      const lines = await readExpenseFile(file);
-      if (!lines.length) throw new Error('Aucune charge à importer après la première ligne.');
-      const body = await addLines(lines, {
-        year: importYear,
-        month: 1,
-        category: 'external_purchases',
-        repeatRemainingYear: true,
-        replaceYear: true,
-      });
-      setMessage(
-        `Import terminé : ${body.deleted || 0} ligne(s) supprimée(s), puis ${body.importedAccounts} compte(s) importés pour ${importYear}. ${body.excluded} ligne(s) ignorée(s).`
-      );
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Import impossible');
-    } finally {
-      setImportingExpenses(false);
-      event.target.value = '';
-    }
-  };
-
-  const removeLines = async (ids: number[]) => {
-    await Promise.all(ids.map((id) => apiFetch(`/api/budget/lines/${id}`, { method: 'DELETE' })));
-    await load();
-  };
 
   const periodColumnCount = useMemo(
     () =>
@@ -464,7 +786,9 @@ const Budget: React.FC = () => {
     groupKey: string,
     label: string,
     valueForMonth: (monthIndex: number) => number,
-    accounts: Array<{ key: string; label: string; valueForMonth: (monthIndex: number) => number }>
+    accounts: Array<{ key: string; label: string; valueForMonth: (monthIndex: number) => number }>,
+    priorValueForMonth?: (monthIndex: number) => number,
+    priorAccounts?: Array<{ key: string; valueForMonth: (monthIndex: number) => number }>
   ) => {
     const expanded = expandedChargeGroups[groupKey];
     return (
@@ -485,11 +809,23 @@ const Budget: React.FC = () => {
             </button>
           </th>
           <td className="budget-annual-cell">{euro(annualTotal(valueForMonth))}</td>
+          {gapCells(
+            annualTotal(valueForMonth),
+            priorValueForMonth ? annualTotal(priorValueForMonth) : null,
+            'charge'
+          )}
           {renderPeriodCells(groupKey, valueForMonth)}
         </tr>
         {expanded &&
           accounts.map((account) =>
-            renderBudgetRow(account.key, account.label, account.valueForMonth, 'budget-account-row')
+            renderBudgetRow(
+              account.key,
+              account.label,
+              account.valueForMonth,
+              'budget-account-row',
+              priorAccounts?.find((prior) => prior.key === account.key)?.valueForMonth,
+              'charge'
+            )
           )}
       </React.Fragment>
     );
@@ -499,47 +835,245 @@ const Budget: React.FC = () => {
     rowKey: string,
     label: string,
     valueForMonth: (monthIndex: number) => number,
-    className?: string
+    className?: string,
+    priorValueForMonth?: (monthIndex: number) => number,
+    sense: GapSense = 'neutral'
   ) => (
     <tr key={rowKey} className={className}>
       <th scope="row">{label}</th>
       <td className="budget-annual-cell">{euro(annualTotal(valueForMonth))}</td>
+      {gapCells(
+        annualTotal(valueForMonth),
+        priorValueForMonth ? annualTotal(priorValueForMonth) : null,
+        sense
+      )}
       {renderPeriodCells(rowKey, valueForMonth)}
     </tr>
   );
 
+  const priorBudget = data?.priorYear
+    ? {
+        ...data,
+        settings: data.priorYear.settings,
+        months: data.priorYear.months,
+        lines: data.priorYear.lines,
+        payroll: data.priorYear.payroll,
+      }
+    : null;
+  const groups = data ? chargeGroups(data) : [];
+  const priorGroups = priorBudget ? chargeGroups(priorBudget) : [];
+  const comparisonMonths = data?.priorYear?.comparison?.months;
+  const forecastValue = (rowKey: string) => {
+    if (!priorBudget) return undefined;
+    if (rowKey === 'ca-budget') return (monthIndex: number) => priorBudget.months[monthIndex].caBudget;
+    if (rowKey === 'ca-embedded') {
+      return (monthIndex: number) => priorBudget.months[monthIndex].embeddedRevenue;
+    }
+    if (rowKey === 'ca-delta') {
+      return (monthIndex: number) =>
+        priorBudget.months[monthIndex].caBudget - priorBudget.months[monthIndex].embeddedRevenue;
+    }
+    if (rowKey === 'total-charges') {
+      return (monthIndex: number) => priorBudget.months[monthIndex].totalExpenses;
+    }
+    if (rowKey === 'resultat') {
+      return (monthIndex: number) =>
+        priorBudget.months[monthIndex].caBudget - priorBudget.months[monthIndex].totalExpenses;
+    }
+    if (rowKey === 'sim-salaries') {
+      return (monthIndex: number) => priorBudget.months[monthIndex].simulatedGrossSalary || 0;
+    }
+    if (rowKey === 'sim-charges') {
+      return (monthIndex: number) =>
+        priorBudget.months[monthIndex].totalExpenses -
+        (priorBudget.months[monthIndex].baselineTotalExpenses ??
+          priorBudget.months[monthIndex].totalExpenses);
+    }
+    if (rowKey === 'sim-ca') {
+      return (monthIndex: number) =>
+        priorBudget.months[monthIndex].caBudget -
+        (priorBudget.months[monthIndex].baselineCaBudget ?? priorBudget.months[monthIndex].caBudget);
+    }
+    return undefined;
+  };
+  const priorValue = (rowKey: string, forecastForMonth?: (monthIndex: number) => number) => {
+    const forecast = forecastForMonth || forecastValue(rowKey);
+    if (!priorBudget && !comparisonMonths) return undefined;
+    return (monthIndex: number) => {
+      const month = comparisonMonths?.[monthIndex];
+      if (month?.source === 'actual') {
+        if (rowKey === 'ca-budget') return month.caBudget || 0;
+        if (rowKey === 'ca-embedded') return month.embeddedRevenue || 0;
+        if (rowKey === 'ca-delta') return (month.caBudget || 0) - (month.embeddedRevenue || 0);
+        if (rowKey === 'total-charges') return month.totalExpenses || 0;
+        if (rowKey === 'resultat') return month.resultat || 0;
+        if (rowKey === 'external' || rowKey === 'salaries' || rowKey === 'social' || rowKey === 'taxes') {
+          return month.groups?.[rowKey] || 0;
+        }
+        if (rowKey === 'sim-salaries' || rowKey === 'sim-charges' || rowKey === 'sim-ca') return 0;
+        return month.accounts?.[rowKey] || 0;
+      }
+      return forecast ? forecast(monthIndex) : 0;
+    };
+  };
+
+  const activeSimulation =
+    data?.simulations?.find((item) => String(item.id) === simulationId) || null;
+  const showDelta = Boolean(
+    data?.settings.showEmbeddedRevenue && data.months.some((month) => month.embeddedRevenue !== 0)
+  );
+  const annualOrNull = (valueForMonth?: (monthIndex: number) => number) =>
+    valueForMonth ? annualTotal(valueForMonth) : null;
+  const attentionPosts = data
+    ? [
+        {
+          key: 'ca-budget',
+          label: 'CA budget',
+          sense: 'revenue' as const,
+          groupKey: undefined,
+          current: annualTotal((monthIndex) => data.months[monthIndex].caBudget),
+          previous: annualOrNull(priorValue('ca-budget')),
+        },
+        ...(data.settings.showEmbeddedRevenue
+          ? [
+              {
+                key: 'ca-embedded',
+                label: 'CA embarqué',
+                sense: 'revenue' as const,
+                groupKey: undefined,
+                current: annualTotal((monthIndex) => data.months[monthIndex].embeddedRevenue),
+                previous: annualOrNull(priorValue('ca-embedded')),
+              },
+            ]
+          : []),
+        ...(showDelta
+          ? [
+              {
+                key: 'ca-delta',
+                label: 'Delta CA',
+                sense: 'neutral' as const,
+                groupKey: undefined,
+                current: annualTotal(
+                  (monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].embeddedRevenue
+                ),
+                previous: annualOrNull(priorValue('ca-delta')),
+              },
+            ]
+          : []),
+        ...groups.map((group) => ({
+          key: group.key,
+          label: group.label,
+          sense: 'charge' as const,
+          groupKey: group.key,
+          current: annualTotal(group.valueForMonth),
+          previous: annualOrNull(
+            priorValue(group.key, priorGroups.find((item) => item.key === group.key)?.valueForMonth)
+          ),
+        })),
+        {
+          key: 'total-charges',
+          label: 'Total charges',
+          sense: 'charge' as const,
+          groupKey: undefined,
+          current: annualTotal((monthIndex) => data.months[monthIndex].totalExpenses),
+          previous: annualOrNull(priorValue('total-charges')),
+        },
+        {
+          key: 'resultat',
+          label: 'Résultat',
+          sense: 'revenue' as const,
+          groupKey: undefined,
+          current: annualTotal(
+            (monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].totalExpenses
+          ),
+          previous: annualOrNull(priorValue('resultat')),
+        },
+      ].filter((post) => {
+        if (post.previous == null) return false;
+        const percent = yearOverYearPercent(post.current, post.previous);
+        return percent != null && Math.abs(percent) >= GAP_ATTENTION_PERCENT;
+      })
+    : [];
+  const openPost = (groupKey?: string) => {
+    setView('construction');
+    if (!groupKey) return;
+    setExpandedChargeGroups((current) => ({ ...current, [groupKey]: true }));
+  };
+  const publishNotice = (text: string, tone: NoticeTone) => setNoticeState({ text, tone });
+
   return (
     <PageShell
       title="Budget"
-      subtitle="Construction et suivi du budget prévisionnel annuel"
+      subtitle="Pilotage et construction du budget prévisionnel"
       data-testid="page-shell-budget"
     >
       <div className="budget-toolbar">
         <div className="budget-toolbar-actions">
           <label>
             Année
-            <input type="number" min={2000} max={2100} value={year} onChange={(e) => setYear(Number(e.target.value))} />
-          </label>
-          <label>
-            REX (%)
             <input
-              className="budget-rex-input"
               type="number"
-              min={0}
-              max={99.99}
-              step="0.01"
-              value={rexRateInput}
-              disabled={!data || loading || refreshing}
-              onChange={(event) => setRexRateInput(event.target.value)}
-              onBlur={() => void commitRexRate()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                }
+              min={2000}
+              max={2100}
+              value={year}
+              onChange={(e) => {
+                setSimulationId('');
+                setNoticeState(null);
+                setYear(Number(e.target.value));
               }}
             />
           </label>
+          <div className="budget-views" role="tablist" aria-label="Vues du budget">
+            {VIEWS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={view === item.id}
+                aria-label={item.label}
+                title={item.label}
+                className={`budget-view-btn${view === item.id ? ' is-active' : ''}`}
+                onClick={() => setView(item.id)}
+              >
+                <BudgetViewIcon d={item.icon} />
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`budget-view-btn budget-nominal-btn${simulationId ? '' : ' is-active'}`}
+            data-testid="budget-nominal-toolbar"
+            aria-label="Nominal"
+            title="Nominal"
+            aria-pressed={!simulationId}
+            onClick={() => setSimulationId('')}
+            disabled={!data || loading}
+          >
+            <BudgetViewIcon d={NOMINAL_ICON} hole />
+          </button>
+          {activeSimulation && <span className="budget-active-simulation">{activeSimulation.name}</span>}
+          {(view === 'construction' || view === 'scenarios') && (
+            <label>
+              REX (%)
+              <input
+                className="budget-rex-input"
+                type="number"
+                min={0}
+                max={99.99}
+                step="0.01"
+                value={rexRateInput}
+                disabled={!data || loading || refreshing}
+                onChange={(event) => setRexRateInput(event.target.value)}
+                onBlur={() => void commitRexRate()}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+            </label>
+          )}
           <button
             type="button"
             className="budget-refresh"
@@ -549,37 +1083,160 @@ const Budget: React.FC = () => {
             {refreshing ? 'Mise à jour…' : 'Mettre à jour'}
           </button>
         </div>
-        {data && (
+        {data && view !== 'pilotage' && (
           <div className="budget-payroll-summary">
             <span>{data.payroll.eligibleResourceCount} ressources salariales</span>
+            {(data.payroll.simulatedConsultantCount || 0) > 0 && (
+              <span>
+                {data.payroll.simulatedConsultantCount}{' '}
+                {(data.payroll.simulatedConsultantCount || 0) > 1
+                  ? 'consultants simulés'
+                  : 'consultant simulé'}
+              </span>
+            )}
             <span>Brut mensuel : {euro(data.payroll.monthlyGrossSalary)}</span>
             <span>Brut annuel : {euro(data.payroll.annualGrossSalary)}</span>
-            <span>
-              Charges sociales : {data.settings.socialTaxRate} %
-            </span>
+            <span>Taux utilisé pour les charges sociales : {data.settings.socialTaxRate} %</span>
             <span>Prime de vacances : {data.settings.vacationBonusRate} %</span>
           </div>
         )}
       </div>
-      {data && data.payroll.monthlyGrossSalary === 0 && (
-        <div className="budget-message" role="status">
+      {data && data.payroll.annualGrossSalary === 0 && (
+        <div className="budget-message budget-message--info" role="status">
           Aucun salaire brut mensuel n’est renseigné sur les ressources. Les salaires,
           la prime de vacances et les charges sociales sont donc à 0 €. Importez les
           salaires dans Synchronisation des données.
         </div>
       )}
 
-      {message && <div className="budget-message" role="status">{message}</div>}
+      {notice && (
+        <div className={`budget-message budget-message--${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          {notice.text}
+        </div>
+      )}
       {loading && <div className="page-shell-panel">Chargement…</div>}
 
-      {data && !loading && (
-        <>
+      {data && !loading && view === 'pilotage' && (
+        <section className="budget-pilotage" aria-label="Situation budgétaire">
+          <div className="budget-kpis">
+            <article className="budget-kpi">
+              <span>Résultat</span>
+              <strong>{euro(annualTotal((monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].totalExpenses))}</strong>
+              {gapSummary(
+                annualTotal((monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].totalExpenses),
+                annualOrNull(priorValue('resultat')),
+                'revenue'
+              )}
+            </article>
+            <article className="budget-kpi">
+              <span>CA budget</span>
+              <strong>{euro(annualTotal((monthIndex) => data.months[monthIndex].caBudget))}</strong>
+              {gapSummary(
+                annualTotal((monthIndex) => data.months[monthIndex].caBudget),
+                annualOrNull(priorValue('ca-budget')),
+                'revenue'
+              )}
+            </article>
+            {data.settings.showEmbeddedRevenue && (
+              <article className="budget-kpi">
+                <span>CA embarqué</span>
+                <strong>{euro(annualTotal((monthIndex) => data.months[monthIndex].embeddedRevenue))}</strong>
+                {gapSummary(
+                  annualTotal((monthIndex) => data.months[monthIndex].embeddedRevenue),
+                  annualOrNull(priorValue('ca-embedded')),
+                  'revenue'
+                )}
+              </article>
+            )}
+            {showDelta && (
+              <article className="budget-kpi">
+                <span>Delta CA</span>
+                <strong>
+                  {euro(annualTotal((monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].embeddedRevenue))}
+                </strong>
+                {gapSummary(
+                  annualTotal((monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].embeddedRevenue),
+                  annualOrNull(priorValue('ca-delta')),
+                  'neutral'
+                )}
+              </article>
+            )}
+          </div>
+          <h2>Écarts à regarder</h2>
+          <p className="budget-help">Postes dont l’écart annuel atteint {GAP_ATTENTION_PERCENT} %.</p>
+          {attentionPosts.length === 0 ? (
+            <p className="budget-help">Les écarts annuels restent sous {GAP_ATTENTION_PERCENT} %.</p>
+          ) : (
+            <ul className="budget-attention">
+              {attentionPosts.map((post) => (
+                <li key={post.key}>
+                  <button type="button" onClick={() => openPost(post.groupKey)}>
+                    <span>{post.label}</span>
+                    <strong>{euro(post.current)}</strong>
+                    {gapSummary(post.current, post.previous, post.sense)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {data && !loading && view === 'hypotheses' && (
+        <section className="budget-hypotheses" aria-label="Hypothèses du budget">
+          <h2>Hypothèses {year}</h2>
+          <ul>
+            <li>Taux utilisé pour les charges sociales : {data.settings.socialTaxRate} %</li>
+            <li>Prime de vacances en juin : {data.settings.vacationBonusRate} %</li>
+            <li>Ticket restaurant employeur : {euro(data.settings.employerMealTicketAmount)}</li>
+            <li>REX : {data.settings.rexRate} %</li>
+            <li>{data.payroll.eligibleResourceCount} ressources salariales</li>
+            <li>Brut mensuel de référence : {euro(data.payroll.monthlyGrossSalary)}</li>
+          </ul>
+          {canOpenSettings && onOpenSettings ? (
+            <button type="button" className="budget-refresh" onClick={() => onOpenSettings(year)}>
+              Modifier les hypothèses et les charges
+            </button>
+          ) : (
+            <p className="budget-help">
+              Les hypothèses et les charges de {year} se règlent dans Paramètres, rubrique Budget.
+            </p>
+          )}
+        </section>
+      )}
+
+      {data && !loading && (view === 'construction' || view === 'scenarios') && (
+        <div className={view === 'scenarios' ? 'budget-scenarios' : undefined}>
+          {view === 'scenarios' && (
+            <BudgetScenarioPanel
+              year={year}
+              data={data}
+              selectedId={simulationId}
+              onSelect={setSimulationId}
+              onChanged={fetchBudget}
+              setNotice={publishNotice}
+            />
+          )}
           <div className="budget-table-wrap page-shell-panel">
             <table className="budget-table">
               <thead>
                 <tr>
                   <th rowSpan={2}>Poste</th>
                   <th rowSpan={2} className="budget-annual-header">Total année</th>
+                  <th
+                    rowSpan={2}
+                    className="budget-prior-header"
+                    title={`Écart du total annuel par rapport à ${year - 1} : compte de résultat pour les mois passés, prévisionnel pour les mois restants`}
+                  >
+                    % n-1
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="budget-prior-header"
+                    title={`Écart en euros sur la même base que le % n-1, année ${year - 1}`}
+                  >
+                    € n-1
+                  </th>
                   {QUARTERS.map((quarter) => {
                     const expanded = expandedQuarters[quarter.key];
                     return (
@@ -609,7 +1266,7 @@ const Budget: React.FC = () => {
                   {QUARTERS.flatMap((quarter) =>
                     expandedQuarters[quarter.key]
                       ? quarter.monthIndexes.map((monthIndex) => (
-                          <th key={`${quarter.key}-${monthIndex}`}>{MONTHS[monthIndex]}</th>
+                          <th key={`${quarter.key}-${monthIndex}`} className="budget-month-header">{MONTHS[monthIndex]}</th>
                         ))
                       : []
                   )}
@@ -617,153 +1274,117 @@ const Budget: React.FC = () => {
               </thead>
               <tbody>
                 <tr className="budget-section-row">
-                  <td colSpan={periodColumnCount + 2}>Produits</td>
+                  <td colSpan={periodColumnCount + 4}>Produits</td>
                 </tr>
                 {renderBudgetRow(
                   'ca-budget',
                   'CA budget',
                   (monthIndex) => data.months[monthIndex].caBudget,
-                  'budget-revenue-row'
+                  'budget-revenue-row',
+                  priorValue('ca-budget'),
+                  'revenue'
                 )}
                 {data.settings.showEmbeddedRevenue && (
                   renderBudgetRow(
                     'ca-embedded',
                     'CA embarqué',
                     (monthIndex) => data.months[monthIndex].embeddedRevenue,
-                    'budget-revenue-row'
+                    'budget-revenue-row',
+                    priorValue('ca-embedded'),
+                    'revenue'
                   )
                 )}
+                {data.settings.showEmbeddedRevenue &&
+                  data.months.some((month) => month.embeddedRevenue !== 0) &&
+                  renderBudgetRow(
+                    'ca-delta',
+                    'Delta CA',
+                    (monthIndex) =>
+                      data.months[monthIndex].caBudget - data.months[monthIndex].embeddedRevenue,
+                    'budget-delta-row',
+                    priorValue('ca-delta'),
+                    'neutral'
+                  )}
                 <tr className="budget-section-row">
-                  <td colSpan={periodColumnCount + 2}>Charges</td>
+                  <td colSpan={periodColumnCount + 4}>Charges</td>
                 </tr>
-                {chargeGroups(data).map((group) =>
-                  renderChargeGroup(group.key, group.label, group.valueForMonth, group.accounts)
-                )}
+                {groups.map((group) => {
+                  const priorGroup = priorGroups.find((item) => item.key === group.key);
+                  return (
+                    <React.Fragment key={group.key}>
+                      {renderChargeGroup(
+                        group.key,
+                        group.label,
+                        group.valueForMonth,
+                        group.accounts,
+                        priorValue(group.key, priorGroup?.valueForMonth),
+                        group.accounts.map((account) => ({
+                          key: account.key,
+                          valueForMonth:
+                            priorValue(
+                              account.key,
+                              priorGroup?.accounts.find((item) => item.key === account.key)
+                                ?.valueForMonth
+                            ) || (() => 0),
+                        }))
+                      )}
+                      {group.key === 'salaries' && (data.payroll.simulatedConsultantCount || 0) > 0 &&
+                        renderBudgetRow(
+                          'sim-salaries',
+                          'dont salaires d’embauches simulées',
+                          (monthIndex) => data.months[monthIndex].simulatedGrossSalary || 0,
+                          'budget-simulation-row',
+                          priorValue('sim-salaries'),
+                          'charge'
+                        )}
+                    </React.Fragment>
+                  );
+                })}
                 {renderBudgetRow(
                   'total-charges',
                   'Total charges',
                   (monthIndex) => data.months[monthIndex].totalExpenses,
-                  'budget-total-row'
+                  'budget-total-row',
+                  priorValue('total-charges'),
+                  'charge'
                 )}
                 {renderBudgetRow(
                   'resultat',
                   'Résultat',
                   (monthIndex) =>
                     data.months[monthIndex].caBudget - data.months[monthIndex].totalExpenses,
-                  'budget-result-row'
+                  'budget-result-row',
+                  priorValue('resultat'),
+                  'revenue'
                 )}
-                <tr className="budget-headcount-row">
-                  <th>Effectif tickets restaurant</th>
-                  <td>—</td>
-                  {QUARTERS.flatMap((quarter) =>
-                    expandedQuarters[quarter.key]
-                      ? quarter.monthIndexes.map((monthIndex) => {
-                          const item = data.months[monthIndex];
-                          return (
-                            <td
-                              key={`headcount-${item.month}`}
-                              title={item.headcount.frozen ? 'Effectif figé' : 'Effectif encore dynamique'}
-                            >
-                              {item.headcount.count}{item.headcount.frozen ? ' 🔒' : ''}
-                            </td>
-                          );
-                        })
-                      : [<td key={`headcount-${quarter.key}`}>—</td>]
-                  )}
-                </tr>
+                {(data.payroll.simulatedConsultantCount || 0) > 0 && (
+                  <>
+                    {renderBudgetRow(
+                      'sim-charges',
+                      'Écart de charges vs référence',
+                      (monthIndex) =>
+                        data.months[monthIndex].totalExpenses -
+                        (data.months[monthIndex].baselineTotalExpenses ?? data.months[monthIndex].totalExpenses),
+                      'budget-simulation-row',
+                      priorValue('sim-charges'),
+                      'charge'
+                    )}
+                    {renderBudgetRow(
+                      'sim-ca',
+                      'Écart de CA vs référence',
+                      (monthIndex) =>
+                        data.months[monthIndex].caBudget -
+                        (data.months[monthIndex].baselineCaBudget ?? data.months[monthIndex].caBudget),
+                      'budget-simulation-row',
+                      priorValue('sim-ca'),
+                      'revenue'
+                    )}
+                  </>
+                )}
               </tbody>
             </table>
-            <p className="budget-help">
-              🔒 L’effectif est figé au premier calcul réalisé dès le début du mois. Pour un mois historique sans snapshot, l’effectif alors connu initialise la valeur.
-            </p>
           </div>
-
-          <section className="page-shell-panel budget-entry-panel">
-            <h2>Ajouter des charges</h2>
-            <form onSubmit={submitLine} className="budget-entry-form">
-              <select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-                {MONTHS.map((label, index) => <option value={index + 1} key={label}>{label}</option>)}
-              </select>
-              <select value={category} onChange={(e) => setCategory(e.target.value as CategoryKey)}>
-                {(Object.keys(data.categories) as CategoryKey[]).map((key) => (
-                  <option value={key} key={key}>{data.categories[key]}</option>
-                ))}
-              </select>
-              <input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="Compte" />
-              <input value={accountLabel} onChange={(e) => setAccountLabel(e.target.value)} placeholder="Libellé du compte" required />
-              <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="Montant €" required />
-              <label className="budget-repeat">
-                <input
-                  type="checkbox"
-                  checked={repeatRemainingYear}
-                  onChange={(e) => setRepeatRemainingYear(e.target.checked)}
-                />
-                Reporter jusqu’à décembre
-              </label>
-              <button type="submit">Ajouter</button>
-            </form>
-            <section className="budget-import-zone" aria-label="Import des charges prévisionnelles">
-              <h3>Importer les charges</h3>
-              <label>
-                Année de l’import
-                <input
-                  type="number"
-                  min={2000}
-                  max={2100}
-                  value={importYear}
-                  onChange={(event) => setImportYear(Number(event.target.value))}
-                />
-              </label>
-              <label
-                className={`budget-import-button${importingExpenses ? ' is-disabled' : ''}`}
-                aria-disabled={importingExpenses}
-              >
-                {importingExpenses ? 'Import en cours…' : 'Importer Excel / CSV'}
-                <input
-                  type="file"
-                  accept=".xlsx,.csv"
-                  onChange={importFile}
-                  disabled={importingExpenses}
-                />
-              </label>
-              {importingExpenses && (
-                <div className="budget-import-progress" role="status" aria-live="polite">
-                  <progress aria-label="Import des charges en cours" />
-                  <span>Import en cours pour {importYear}…</span>
-                </div>
-              )}
-              <p className="budget-help">
-                Les trois premières colonnes sont lues : compte, libellé, montant mensuel.
-                La première ligne est ignorée. L’import remplace les charges de {importYear} et reporte
-                chaque montant de janvier à décembre. Les montants vides ou nuls sont ignorés.
-                Les salaires, charges sociales et primes de vacances ne sont pas importés : ils sont calculés.
-              </p>
-            </section>
-            {data.lines.length > 0 && (
-              <div className="budget-lines">
-                {groupImportedLines(data.lines).map((line) => (
-                  <div key={line.ids.join('-')}>
-                    <span>
-                      {line.months.length === 12
-                        ? 'Janvier à décembre'
-                        : line.months.map((month: number) => MONTHS[month - 1]).join(', ')}
-                      {' · '}
-                      {data.categories[line.category]} · {line.account} {line.accountLabel}
-                    </span>
-                    <strong>{euro(line.amount)} / mois</strong>
-                    <button
-                      type="button"
-                      onClick={() => void removeLines(line.ids)}
-                      aria-label={`Supprimer ${line.accountLabel}`}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </>
+        </div>
       )}
     </PageShell>
   );

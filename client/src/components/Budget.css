@@ -72,8 +72,42 @@
   color: #1e3a5f;
 }
 
+.budget-message--info {
+  background: #eef6ff;
+  color: #1e3a5f;
+}
+
+.budget-message--success {
+  background: #e7f6ef;
+  color: #145c45;
+}
+
+.budget-message--error {
+  background: #fdecec;
+  color: #9f1239;
+}
+
+.budget-gap-cell--favorable {
+  color: #145c45;
+}
+
+.budget-gap-cell--tension {
+  color: #9f1239;
+}
+
+.budget-gap-cell--flat {
+  color: #334155;
+}
+
+.budget-gap-inline {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
 .budget-table-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: min(72vh, calc(100vh - 16rem));
 }
 
 .budget-table {
@@ -93,19 +127,35 @@
 }
 
 .budget-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   background: #a6c9c8;
   color: #fff;
   text-align: center;
+}
+
+.budget-table thead .budget-month-header {
+  top: 2.65rem;
 }
 
 .budget-table thead th:first-child,
 .budget-table tbody th:first-child {
   position: sticky;
   left: 0;
-  z-index: 2;
+}
+
+.budget-table thead th,
+.budget-table thead .budget-month-header {
+  z-index: 4;
+}
+
+.budget-table thead th:first-child {
+  z-index: 6;
 }
 
 .budget-table tbody th:first-child {
+  z-index: 2;
   text-align: left;
   background: white;
 }
@@ -113,7 +163,30 @@
 .budget-annual-header,
 .budget-annual-cell {
   font-weight: 800;
+}
+
+.budget-prior-header,
+.budget-prior-cell {
+  font-weight: 700;
+  color: #334155;
+  background: #f8fafc;
   border-right-width: 2px !important;
+}
+
+.budget-prior-header {
+  background: #8fb8b6;
+}
+
+.budget-prior-cell.budget-gap-cell--favorable {
+  color: #145c45;
+}
+
+.budget-prior-cell.budget-gap-cell--tension {
+  color: #9f1239;
+}
+
+.budget-prior-cell.budget-gap-cell--flat {
+  color: #334155;
 }
 
 .budget-annual-cell {
@@ -225,6 +298,18 @@
   background: #e5f1fb;
 }
 
+.budget-delta-row th,
+.budget-delta-row td {
+  background: #f4f8fc;
+  color: #1e4f78;
+  font-weight: 700;
+}
+
+.budget-delta-row th:first-child {
+  background: #f4f8fc;
+  padding-left: 1.7rem;
+}
+
 .budget-total-row th:first-child {
   background: #f8fafc;
 }
@@ -240,9 +325,379 @@
   background: #e7f6ef;
 }
 
-.budget-headcount-row td {
-  text-align: center;
+.budget-simulation-btn {
+  align-self: end;
+  max-width: 18rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.budget-views {
+  display: flex;
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.35rem;
+  align-self: end;
+}
+
+.budget-view-btn,
+.budget-new-simulation {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1f4d4a;
+  border-radius: 999px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.budget-new-simulation {
+  padding: 0.45rem 0.75rem;
+}
+
+.budget-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  line-height: 0;
+}
+
+.budget-view-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: currentColor;
+  display: block;
+}
+
+.budget-view-btn:hover:not(.is-active):not(:disabled) {
+  background: #e8f7f3;
+}
+
+.budget-view-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.budget-view-btn.is-active {
+  background: #2c5f5d;
+  border-color: #2c5f5d;
+  color: #fff;
+}
+
+.budget-active-simulation {
+  align-self: center;
+  font-weight: 700;
+  color: #1f4d4a;
+}
+
+.budget-scenarios {
+  display: grid;
+  grid-template-columns: minmax(17rem, 22rem) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.budget-scenario-panel {
+  background: #fff;
+  border: 1px solid #dde8e7;
+  border-radius: 10px;
+  padding: 0.9rem;
+}
+
+.budget-scenario-panel h2 {
+  margin: 0 0 0.75rem;
+  color: #2c5f5d;
+  font-size: 1.05rem;
+}
+
+.budget-simulation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.75rem 0;
+}
+
+.budget-simulation-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  text-align: left;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1f4d4a;
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.budget-simulation-list button small {
+  font-weight: 500;
   color: #64748b;
+}
+
+.budget-simulation-list button.is-active {
+  background: #147d72;
+  border-color: #147d72;
+  color: #fff;
+}
+
+.budget-simulation-list button.is-active small {
+  color: #e7f6ef;
+}
+
+.budget-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.budget-kpi,
+.budget-hypotheses,
+.budget-attention button {
+  border: 1px solid #dde8e7;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.budget-kpi {
+  padding: 0.85rem 0.95rem;
+}
+
+.budget-kpi span,
+.budget-hypotheses h2,
+.budget-pilotage h2 {
+  color: #1f4d4a;
+}
+
+.budget-kpi strong {
+  display: block;
+  margin: 0.25rem 0;
+  font-size: 1.25rem;
+}
+
+.budget-attention {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.budget-attention button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.7rem 0.85rem;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.budget-hypotheses {
+  padding: 1rem;
+}
+
+.budget-hypotheses ul {
+  margin: 0 0 1rem;
+  padding-left: 1.1rem;
+}
+
+@media (max-width: 960px) {
+  .budget-scenarios,
+  .budget-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+.budget-simulation-panel {
+  width: min(920px, 100%);
+  max-height: calc(100vh - 4rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+}
+
+.budget-simulation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.25rem;
+  background: #fafafa;
+  border-bottom: 1px solid #e8ecec;
+}
+
+.budget-simulation-header h2 {
+  margin: 0;
+  color: #2c5f5d;
+  font-size: 1.35rem;
+}
+
+.budget-simulation-close {
+  border: 0;
+  background: transparent;
+  color: #334155;
+  cursor: pointer;
+  font-size: 1.6rem;
+  line-height: 1;
+  padding: 0 0.2rem;
+}
+
+.budget-simulation-body {
+  padding: 1.25rem;
+  overflow-y: auto;
+}
+
+.budget-simulation-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.budget-simulation-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.budget-simulation-choices button {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #1f4d4a;
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.budget-simulation-choices button.is-active {
+  background: #147d72;
+  border-color: #147d72;
+  color: #fff;
+}
+
+.budget-simulation-create {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0 0 0.8rem;
+}
+
+.budget-hire-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.8rem 0;
+}
+
+.budget-simulation-create input,
+.budget-hire-form input,
+.budget-hire-form select {
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 0.55rem 0.65rem;
+}
+
+.budget-simulation-create input {
+  width: 14rem;
+  min-width: 10rem;
+  flex: none;
+}
+
+.budget-simulation-hires {
+  margin-bottom: 0.8rem;
+}
+
+.budget-simulation-hires .budget-help {
+  margin: 0;
+}
+
+.budget-hire-form input:first-child {
+  min-width: 14rem;
+  flex: 1.4;
+}
+
+.budget-hire-form input[aria-label="Salaire brut mensuel"] {
+  width: 12rem;
+}
+
+.budget-hire-count {
+  display: grid;
+  gap: 0.25rem;
+  color: #1f4d4a;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.budget-hire-count input {
+  width: 4.5rem;
+}
+
+.budget-simulation-create > button,
+.budget-hire-form button {
+  border: 0;
+  border-radius: 7px;
+  background: #147d72;
+  color: white;
+  cursor: pointer;
+  padding: 0.6rem 0.8rem;
+  font-weight: 700;
+}
+
+.budget-simulation-create > button.is-secondary {
+  background: #fff;
+  color: #1f4d4a;
+  border: 1px solid #cbd5e1;
+}
+
+.budget-simulation-create > button:disabled,
+.budget-hire-form button:disabled,
+.budget-simulation-delete:disabled {
+  background: #d0d0d0;
+  color: #fff;
+  cursor: not-allowed;
+}
+
+.budget-simulation-delete {
+  margin-top: 0.8rem;
+  border: 0;
+  background: transparent;
+  color: #b91c1c;
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0;
+}
+
+.budget-simulation-row th,
+.budget-simulation-row td {
+  background: #fff7ed;
+  color: #9a3412;
+  font-weight: 700;
+}
+
+.budget-simulation-row th:first-child {
+  background: #fff7ed;
 }
 
 .budget-entry-panel {

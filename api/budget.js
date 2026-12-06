@@ -6,6 +6,10 @@ const {
   addExpenseLines,
   deleteExpenseLine,
   importMonthlySalaries,
+  createBudgetSimulation,
+  deleteBudgetSimulation,
+  addSimulationHire,
+  deleteSimulationHire,
 } = require('../lib/budgetService');
 
 function routePath(req) {
@@ -28,7 +32,35 @@ function yearFrom(req) {
 async function budgetHandler(req, res) {
   const route = routePath(req);
   if (!route && req.method === 'GET') {
-    return res.status(200).json({ success: true, data: await getAnnualBudget(yearFrom(req)) });
+    return res.status(200).json({
+      success: true,
+      data: await getAnnualBudget(yearFrom(req), new Date(), {
+        simulationId: req.query?.simulationId,
+      }),
+    });
+  }
+  if (route === 'simulations' && req.method === 'POST') {
+    return res.status(200).json({
+      success: true,
+      data: await createBudgetSimulation(yearFrom(req), req.body || {}),
+    });
+  }
+  const simulationMatch = route.match(/^simulations\/(\d+)$/);
+  if (simulationMatch && req.method === 'DELETE') {
+    await deleteBudgetSimulation(Number(simulationMatch[1]), yearFrom(req));
+    return res.status(200).json({ success: true });
+  }
+  const hireMatch = route.match(/^simulations\/(\d+)\/hires$/);
+  if (hireMatch && req.method === 'POST') {
+    return res.status(200).json({
+      success: true,
+      data: await addSimulationHire(Number(hireMatch[1]), yearFrom(req), req.body || {}),
+    });
+  }
+  const hireDeleteMatch = route.match(/^hires\/(\d+)$/);
+  if (hireDeleteMatch && req.method === 'DELETE') {
+    await deleteSimulationHire(Number(hireDeleteMatch[1]), yearFrom(req));
+    return res.status(200).json({ success: true });
   }
   if (route === 'settings' && req.method === 'POST') {
     return res.status(200).json({

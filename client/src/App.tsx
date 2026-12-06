@@ -21,6 +21,7 @@ type Tab = AppTab;
 function App() {
   const auth = useAuth();
   const [activeTab, setActiveTab] = useState<Tab>('home');
+  const [settingsBudgetYear, setSettingsBudgetYear] = useState<number | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [apiReachable, setApiReachable] = useState<boolean | null>(null);
@@ -60,11 +61,24 @@ function App() {
       case 'forecast':
         return <Forecast />;
       case 'budget':
-        return <Budget />;
+        return (
+          <Budget
+            onOpenSettings={(budgetYear) => {
+              setSettingsBudgetYear(budgetYear);
+              setActiveTab('settings');
+            }}
+          />
+        );
       case 'report':
         return <Report />;
       case 'settings':
-        return <Settings onLogoChange={handleLogoChange} currentLogo={logoUrl} />;
+        return (
+          <Settings
+            onLogoChange={handleLogoChange}
+            currentLogo={logoUrl}
+            initialBudgetYear={settingsBudgetYear}
+          />
+        );
       case 'home':
       default:
         return <HomeMonthlyRecap />;
@@ -110,7 +124,10 @@ function App() {
           </div>
           <Navigation
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={(tab) => {
+              if (tab === 'settings') setSettingsBudgetYear(null);
+              setActiveTab(tab);
+            }}
             isCollapsed={sidebarCollapsed}
             sidebarCollapsed={sidebarCollapsed}
             onToggleSidebar={() => setSidebarCollapsed((v) => !v)}

@@ -1937,7 +1937,7 @@ const Forecast: React.FC = () => {
                                       {isPlannedExpanded ? '▼' : '▶'}
                                     </span>
                                     <span className="forecast-planned-title">
-                                      Prestations prévisionnelles ({gridYear})
+                                      Prestations prévisionnelles
                                       {plannedItems.length > 0
                                         ? ` — ${plannedItems.length} scénario${plannedItems.length > 1 ? 's' : ''}`
                                         : ''}

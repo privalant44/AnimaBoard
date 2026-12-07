@@ -12,6 +12,8 @@ const {
   deleteSimulationHire,
   getStructureCostEditor,
   saveStructureCosts,
+  getProductionPotentialEditor,
+  saveProductionPotential,
 } = require('../lib/budgetService');
 
 function routePath(req) {
@@ -74,6 +76,18 @@ async function budgetHandler(req, res) {
     return res.status(200).json({
       success: true,
       data: await saveStructureCosts(yearFrom(req), req.body || {}),
+    });
+  }
+  if (route === 'production-potential' && req.method === 'GET') {
+    return res.status(200).json({
+      success: true,
+      data: await getProductionPotentialEditor(yearFrom(req)),
+    });
+  }
+  if (route === 'production-potential' && req.method === 'POST') {
+    return res.status(200).json({
+      success: true,
+      data: await saveProductionPotential(yearFrom(req), req.body || {}),
     });
   }
   if (route === 'settings' && req.method === 'POST') {

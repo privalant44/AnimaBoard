@@ -6,7 +6,7 @@ const { getHolidayRowsForYear } = require('../../lib/frenchHolidays');
 const { toHolidayYmdString } = require('../../lib/holidayDate');
 const {
   getPlannedCaContribution,
-  parseScenarioFilter,
+  resolvePlannedScenarioFilter,
 } = require('../../lib/plannedDeliveriesService');
 const {
   listForecastScenarios,
@@ -746,7 +746,7 @@ class DashboardService {
 
   async getHomeMonthlyRecap(year, scenarioFilter = 'all') {
     const y = normalizeYear(year, new Date().getFullYear());
-    const plannedScenarioFilter = parseScenarioFilter(scenarioFilter);
+    const plannedScenarioFilter = resolvePlannedScenarioFilter(scenarioFilter);
     const supabase = getSupabase();
     if (!supabase) {
       throw new Error('Supabase non configuré (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).');

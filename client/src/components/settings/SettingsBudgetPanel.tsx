@@ -3,6 +3,7 @@ import { readSheet } from 'read-excel-file/browser';
 import { apiFetch } from '../../api';
 import SettingsPanelLayout from './SettingsPanelLayout';
 import StructureCostsDialog from './StructureCostsDialog';
+import ProductionPotentialPanel from './ProductionPotentialPanel';
 import '../Settings.css';
 import '../Budget.css';
 
@@ -170,8 +171,10 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
   const [importingExpenses, setImportingExpenses] = useState(false);
   const [structureDirty, setStructureDirty] = useState(false);
   const [structureBusy, setStructureBusy] = useState(false);
+  const [productionDirty, setProductionDirty] = useState(false);
+  const [productionBusy, setProductionBusy] = useState(false);
   const [lineQuery, setLineQuery] = useState('');
-  const [tab, setTab] = useState<'hypotheses' | 'charges' | 'structure'>('hypotheses');
+  const [tab, setTab] = useState<'hypotheses' | 'charges' | 'structure' | 'production'>('hypotheses');
   const [composerOpen, setComposerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
@@ -228,6 +231,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
     const pending = [
       dirty ? 'les hypothèses' : '',
       structureDirty ? 'les frais de structure' : '',
+      productionDirty ? 'le potentiel de production' : '',
     ].filter(Boolean);
     if (
       pending.length > 0 &&
@@ -236,6 +240,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
       return false;
     }
     setStructureDirty(false);
+    setProductionDirty(false);
     setNotice(null);
     setYear(nextYear);
     setImportYear(nextYear);
@@ -243,7 +248,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
     return true;
   };
 
-  const selectTab = (next: 'hypotheses' | 'charges' | 'structure') => {
+  const selectTab = (next: 'hypotheses' | 'charges' | 'structure' | 'production') => {
     if (next === tab) return;
     if (tab === 'hypotheses' && dirty) {
       if (!window.confirm('Abandonner les modifications non enregistrées des hypothèses ?')) return;
@@ -252,6 +257,10 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
     if (tab === 'structure' && structureDirty) {
       if (!window.confirm('Abandonner les modifications non enregistrées des frais de structure ?')) return;
       setStructureDirty(false);
+    }
+    if (tab === 'production' && productionDirty) {
+      if (!window.confirm('Abandonner les modifications non enregistrées du potentiel de production ?')) return;
+      setProductionDirty(false);
     }
     setTab(next);
   };
@@ -418,12 +427,13 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
             {tab === 'hypotheses' && 'Règles de calcul de la masse salariale pour cet exercice.'}
             {tab === 'charges' && 'Charges saisies pour cet exercice. Salaires, prime et charges sociales restent calculés.'}
             {tab === 'structure' && 'Périmètre de l’indicateur : ressources et comptes de charges externes.'}
+            {tab === 'production' && 'Capacité facturable des consultants internes et des directeurs pour cet exercice.'}
           </p>
           <div className="budget-year-stepper" role="group" aria-label="Exercice">
             <button
               type="button"
               aria-label="Année précédente"
-              disabled={structureBusy || year <= 2000}
+              disabled={structureBusy || productionBusy || year <= 2000}
               onClick={() => requestYear(year - 1)}
             >
               ‹
@@ -435,7 +445,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
                 min={2000}
                 max={2100}
                 value={yearDraft}
-                disabled={structureBusy}
+                disabled={structureBusy || productionBusy}
                 onChange={(event) => setYearDraft(event.target.value)}
                 onBlur={() => {
                   if (!requestYear(Number(yearDraft))) setYearDraft(String(year));
@@ -451,7 +461,7 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
             <button
               type="button"
               aria-label="Année suivante"
-              disabled={structureBusy || year >= 2100}
+              disabled={structureBusy || productionBusy || year >= 2100}
               onClick={() => requestYear(year + 1)}
             >
               ›
@@ -492,6 +502,17 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
             onClick={() => selectTab('structure')}
           >
             Frais de structure
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="budget-tab-production"
+            aria-controls="budget-panel-production"
+            aria-selected={tab === 'production'}
+            className={tab === 'production' ? 'is-active' : ''}
+            onClick={() => selectTab('production')}
+          >
+            Potentiel de production
           </button>
         </div>
 
@@ -841,6 +862,22 @@ const SettingsBudgetPanel: React.FC<{ onBack: () => void; initialYear?: number }
               onClose={() => selectTab('charges')}
               onDirtyChange={setStructureDirty}
               onBusyChange={setStructureBusy}
+              onSaved={(message) => setNotice({ text: message, tone: 'success' })}
+            />
+          </section>
+        )}
+
+        {tab === 'production' && (
+          <section
+            className="budget-settings-section"
+            id="budget-panel-production"
+            role="tabpanel"
+            aria-labelledby="budget-tab-production"
+          >
+            <ProductionPotentialPanel
+              year={year}
+              onDirtyChange={setProductionDirty}
+              onBusyChange={setProductionBusy}
               onSaved={(message) => setNotice({ text: message, tone: 'success' })}
             />
           </section>

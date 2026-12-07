@@ -77,6 +77,12 @@ interface BudgetData {
     months: Array<{ month: number; salaries: number; external: number; total: number }>;
     priorMonths: Array<{ month: number; salaries: number; external: number; total: number }> | null;
   };
+  productionPotential?: {
+    amount: number | null;
+    consultants: number;
+    billableDays: number;
+    dayBasis: number;
+  };
 }
 
 interface BudgetSimulationHire {
@@ -163,6 +169,14 @@ function shareLabel(part: number, total: number) {
   const share = shareOfTotal(part, total);
   if (share == null) return '—';
   return `${share.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
+}
+
+function structureYearDetail(labelYear: number, amount: number, salaries: number) {
+  return `${labelYear} : ${euro(amount)} dont ${shareLabel(salaries, amount)} de salaires`;
+}
+
+function billedDaysLabel(value: number) {
+  return `${value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} j facturés`;
 }
 
 function percentLabel(current: number, previous: number) {
@@ -928,8 +942,14 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
   const structureAnnual = data
     ? annualTotal((monthIndex) => data.structureCosts?.months?.[monthIndex]?.total ?? 0)
     : 0;
+  const structureSalaryAnnual = data
+    ? annualTotal((monthIndex) => data.structureCosts?.months?.[monthIndex]?.salaries ?? 0)
+    : 0;
   const structurePriorAnnual = data?.structureCosts?.priorMonths
     ? annualTotal((monthIndex) => data.structureCosts?.priorMonths?.[monthIndex]?.total ?? 0)
+    : null;
+  const structurePriorSalaryAnnual = data?.structureCosts?.priorMonths
+    ? annualTotal((monthIndex) => data.structureCosts?.priorMonths?.[monthIndex]?.salaries ?? 0)
     : null;
   const totalChargesAnnual = data
     ? annualTotal((monthIndex) => data.months[monthIndex].totalExpenses)
@@ -1098,18 +1118,37 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
             )}
             <article
               className="budget-kpi"
+              data-testid="budget-production-potential"
+              title="Total saisi dans Paramètres, rubrique Budget : pour chaque consultant interne et chaque directeur, 214 jours × pourcentage de temps facturable × TJM cible."
+            >
+              <span>Potentiel de production</span>
+              <strong>
+                {data.productionPotential?.amount != null ? euro(data.productionPotential.amount) : '—'}
+              </strong>
+              <span className="budget-kpi-year">
+                {data.productionPotential?.amount != null
+                  ? billedDaysLabel(data.productionPotential.billableDays)
+                  : 'À saisir dans Paramètres'}
+              </span>
+            </article>
+            <article
+              className="budget-kpi"
               data-testid="budget-structure-costs"
-              title="Part des frais de structure dans les charges totales, masse salariale comprise. Le montant en euros est en dessous. Une hausse par rapport à n-1 est une tension."
+              title="Part des frais de structure dans les charges totales. L’écart à droite est vert s’il baisse, rouge s’il monte. Chaque année indique le montant et la part des salaires des ressources retenues."
             >
               <span>Frais de structure</span>
-              <strong>{shareLabel(structureAnnual, totalChargesAnnual)}</strong>
-              <em className="budget-kpi-amount">{euro(structureAnnual)}</em>
-              {structurePriorAnnual != null && (
-                <span className="budget-kpi-prior">
-                  {year - 1} : {euro(structurePriorAnnual)}
+              <div className="budget-kpi-head">
+                <strong>{shareLabel(structureAnnual, totalChargesAnnual)}</strong>
+                {gapSummary(structureAnnual, structurePriorAnnual, 'charge')}
+              </div>
+              <span className="budget-kpi-year">
+                {structureYearDetail(year, structureAnnual, structureSalaryAnnual)}
+              </span>
+              {structurePriorAnnual != null && structurePriorSalaryAnnual != null && (
+                <span className="budget-kpi-year">
+                  {structureYearDetail(year - 1, structurePriorAnnual, structurePriorSalaryAnnual)}
                 </span>
               )}
-              {gapSummary(structureAnnual, structurePriorAnnual, 'charge')}
             </article>
           </div>
         </section>

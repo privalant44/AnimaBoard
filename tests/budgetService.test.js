@@ -20,6 +20,9 @@ const {
   buildPriorYearComparison,
   structureSalaryForMonth,
   structureCostComposition,
+  isProductionCapacityResource,
+  productionBillableDays,
+  productionPotentialFromRows,
   sumEligibleBudgetLines,
   buildStructureAccountChoices,
   normalizeStructureAccount,
@@ -368,4 +371,33 @@ test('reporte une charge mensuelle du mois choisi jusqu’à décembre', () => {
   assert.deepEqual(budgetMonthsForInput(10, { repeatRemainingYear: true }), [10, 11, 12]);
   assert.deepEqual(budgetMonthsForInput(12, { repeatRemainingYear: true }), [12]);
   assert.deepEqual(budgetMonthsForInput(4, {}), [4]);
+});
+
+test('calcule le potentiel sur 214 jours, le pourcentage facturable et le TJM cible', () => {
+  assert.equal(isProductionCapacityResource({ typeLabel: 'Consultant.e Interne', stateLabel: 'En mission' }), true);
+  assert.equal(isProductionCapacityResource({ typeLabel: 'Consultant.e Interne FAJ', stateLabel: 'Sortie' }), true);
+  assert.equal(isProductionCapacityResource({ typeLabel: 'Directeur', stateLabel: 'En mission' }), true);
+  assert.equal(isProductionCapacityResource({ typeLabel: 'Directeur commercial', stateLabel: 'Staff' }), true);
+  assert.equal(
+    isProductionCapacityResource({ typeLabel: 'Directrice administrative et financière', stateLabel: 'Staff' }),
+    true
+  );
+  assert.equal(isProductionCapacityResource({ typeLabel: 'Consultant.e Externe', stateLabel: 'En mission' }), false);
+  assert.equal(isProductionCapacityResource({ typeLabel: 'Responsable RH', stateLabel: 'Staff' }), false);
+
+  assert.equal(productionBillableDays(100), 214);
+  assert.equal(productionBillableDays(50), 107);
+  assert.equal(productionBillableDays(0), 0);
+  assert.equal(productionBillableDays(''), 0);
+
+  const summary = productionPotentialFromRows([
+    { percent: 100, targetTjm: 800 },
+    { percent: 50, targetTjm: 600 },
+    { percent: 0, targetTjm: 900 },
+  ]);
+  assert.equal(summary.dayBasis, 214);
+  assert.equal(summary.billableDays, 321);
+  assert.equal(summary.consultants, 2);
+  assert.equal(summary.amount, 214 * 800 + 107 * 600);
+  assert.equal(productionPotentialFromRows([{ percent: 100, targetTjm: null }]).amount, null);
 });

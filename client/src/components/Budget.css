@@ -488,22 +488,37 @@
   font-size: 1.25rem;
 }
 
-.budget-kpi-amount,
-.budget-kpi-prior {
+.budget-kpi-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.budget-kpi-head strong {
+  margin: 0.15rem 0 0.2rem;
+}
+
+.budget-kpi-head .budget-gap-inline {
+  margin-left: auto;
+  font-size: 1rem;
+  white-space: nowrap;
+}
+
+.budget-kpi-head .budget-gap-cell--favorable {
+  color: #15803d;
+}
+
+.budget-kpi-head .budget-gap-cell--tension {
+  color: #dc2626;
+}
+
+.budget-kpi .budget-kpi-year {
   display: block;
-  font-style: normal;
-  font-weight: 600;
-  color: #334155;
-}
-
-.budget-kpi-amount {
-  font-size: 0.95rem;
-}
-
-.budget-kpi-prior {
-  margin-top: 0.15rem;
+  margin-top: 0.12rem;
   font-size: 0.82rem;
   font-weight: 500;
+  color: #334155;
 }
 
 .budget-attention {
@@ -1168,6 +1183,25 @@
   color: var(--anima-muted);
   font-size: 0.75rem;
   font-weight: 600;
+}
+
+.budget-production-tjm {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.4rem 0 0.8rem;
+  color: #1f4d4a;
+  font-weight: 600;
+}
+
+.budget-production-tjm input,
+.budget-production-percent {
+  width: 6.5rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  padding: 0.35rem 0.5rem;
+  font: inherit;
+  text-align: right;
 }
 
 .budget-charge-table .is-num {

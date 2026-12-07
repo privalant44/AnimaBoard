@@ -10,7 +10,6 @@ import { isAuthEnabled } from '../auth/msalConfig';
 import { filterResourcesByUserEmail, PERMISSIONS } from '../auth/roles';
 import {
   countWorkdaysInMonth,
-  countWorkdaysInYear,
   holidaySetFromApiRows
 } from '../utils/workdays';
 
@@ -94,14 +93,6 @@ function getPlannedMapForResource(
   return [];
 }
 
-function sumAbsencesForYear(monthMap: Record<string, number>, year: number): number {
-  let s = 0;
-  for (const [month, days] of Object.entries(monthMap)) {
-    if (month.startsWith(`${year}-`)) s += Number(days) || 0;
-  }
-  return s;
-}
-
 /** Filtre la saisie : entiers ou décimales .0, .25, .5 uniquement. */
 function sanitizeForecastDaysInput(raw: string): string {
   const normalized = raw.replace(',', '.');
@@ -155,17 +146,142 @@ function isMonthCurrentOrPast(ym: string): boolean {
   return m <= cm;
 }
 
-/** Mois saisissable pour une prévi : année en cours, mois courant inclus jusqu'à décembre. */
-function isPlannedMonthEditable(ym: string, year: number): boolean {
-  if (!ym.startsWith(`${year}-`)) return false;
+/** Mois saisissable pour une prévi : du mois courant jusqu’à décembre de l’année horizon. */
+function isPlannedMonthEditable(ym: string, horizonYear: number): boolean {
   const parts = ym.split('-');
-  const m = parseInt(parts[1], 10);
-  if (Number.isNaN(m)) return false;
-  const now = new Date();
-  if (year < now.getFullYear()) return false;
-  if (year > now.getFullYear()) return true;
-  return m >= now.getMonth() + 1;
+  const year = parseInt(parts[0], 10);
+  const month = parseInt(parts[1], 10);
+  if (Number.isNaN(year) || Number.isNaN(month)) return false;
+  const currentYear = new Date().getFullYear();
+  if (year < currentYear || year > horizonYear) return false;
+  if (year > currentYear) return true;
+  return month >= new Date().getMonth() + 1;
 }
+
+type ForecastFoldControl = {
+  id: string;
+  label: string;
+  scope: 'year' | 'quarter';
+  expanded: boolean;
+};
+
+type ForecastGridColumn =
+  | { kind: 'month'; month: string; toggles: ForecastFoldControl[] }
+  | { kind: 'group'; key: string; label: string; months: string[]; toggles: ForecastFoldControl[] };
+
+function horizonMonths(currentYear: number, horizonYear: number): string[] {
+  const months: string[] = [];
+  for (let year = currentYear; year <= horizonYear; year += 1) {
+    for (let month = 1; month <= 12; month += 1) {
+      months.push(`${year}-${String(month).padStart(2, '0')}`);
+    }
+  }
+  return months;
+}
+
+function quarterMonths(year: number, quarter: number): string[] {
+  const start = (quarter - 1) * 3 + 1;
+  return [0, 1, 2].map((offset) => `${year}-${String(start + offset).padStart(2, '0')}`);
+}
+
+function forecastGridColumns(
+  months: string[],
+  currentYear: number,
+  horizonYear: number,
+  yearOpen: boolean,
+  openQuarters: Record<string, boolean>
+): ForecastGridColumn[] {
+  const columns: ForecastGridColumn[] = [];
+  const yearMonths = months.filter((month) => month.startsWith(`${currentYear}-`));
+  if (yearMonths.length && !yearOpen) {
+    columns.push({
+      kind: 'group',
+      key: String(currentYear),
+      label: String(currentYear),
+      months: yearMonths,
+      toggles: [{ id: String(currentYear), label: String(currentYear), scope: 'year', expanded: false }],
+    });
+  } else if (yearMonths.length) {
+    let yearToggleUsed = false;
+    for (let quarter = 1; quarter <= 4; quarter += 1) {
+      const id = `${currentYear}-Q${quarter}`;
+      const label = `T${quarter} ${currentYear}`;
+      const groupMonths = quarterMonths(currentYear, quarter).filter((month) => yearMonths.includes(month));
+      if (!groupMonths.length) continue;
+      const expanded = Boolean(openQuarters[id]);
+      const toggles: ForecastFoldControl[] = [];
+      if (!yearToggleUsed) {
+        toggles.push({ id: String(currentYear), label: String(currentYear), scope: 'year', expanded: true });
+        yearToggleUsed = true;
+      }
+      toggles.push({ id, label, scope: 'quarter', expanded });
+      if (!expanded) {
+        columns.push({ kind: 'group', key: id, label, months: groupMonths, toggles });
+      } else {
+        groupMonths.forEach((month, index) => {
+          columns.push({ kind: 'month', month, toggles: index === 0 ? toggles : [] });
+        });
+      }
+    }
+  }
+
+  const laterMonths = months.filter((month) => !month.startsWith(`${currentYear}-`));
+  const lastQuarterId = `${horizonYear}-Q4`;
+  const lastQuarter = quarterMonths(horizonYear, 4).filter((month) => laterMonths.includes(month));
+  const lastQuarterExpanded = openQuarters[lastQuarterId] !== false;
+  laterMonths.forEach((month) => {
+    if (lastQuarter.includes(month)) return;
+    columns.push({ kind: 'month', month, toggles: [] });
+  });
+  if (lastQuarter.length) {
+    const label = `T4 ${horizonYear}`;
+    const toggles: ForecastFoldControl[] = [
+      { id: lastQuarterId, label, scope: 'quarter', expanded: lastQuarterExpanded },
+    ];
+    if (lastQuarterExpanded) {
+      lastQuarter.forEach((month, index) => {
+        columns.push({ kind: 'month', month, toggles: index === 0 ? toggles : [] });
+      });
+    } else {
+      columns.push({ kind: 'group', key: lastQuarterId, label, months: lastQuarter, toggles });
+    }
+  }
+  return columns;
+}
+
+function sumMonthDays(months: string[], read: (month: string) => number): number {
+  const total = months.reduce((sum, month) => sum + (Number(read(month)) || 0), 0);
+  return Math.round(total * 10) / 10;
+}
+
+const ForecastColumnToggles: React.FC<{
+  toggles: ForecastFoldControl[];
+  onToggle: (toggle: ForecastFoldControl) => void;
+}> = ({ toggles, onToggle }) => (
+  <span className="forecast-fold-toggles">
+    {toggles.map((toggle) => {
+      const subject = toggle.scope === 'year' ? "l'année" : 'le trimestre';
+      const action = toggle.expanded ? 'Replier' : 'Déplier';
+      return (
+        <button
+          key={`${toggle.scope}-${toggle.id}`}
+          type="button"
+          className="forecast-quarter-toggle"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggle(toggle);
+          }}
+          aria-expanded={toggle.expanded}
+          aria-label={`${action} ${subject} ${toggle.label}`}
+          title={`${action} ${subject} ${toggle.label}`}
+        >
+          <span aria-hidden>{toggle.expanded ? '▼' : '▶'}</span>
+          {(!toggle.expanded || toggle.scope === 'year') && <span>{toggle.label}</span>}
+        </button>
+      );
+    })}
+  </span>
+);
 
 /** Mois strictement après le mois de fin de la prestation (préstation terminée pour ce mois). */
 function isMonthBeyondDeliveryEnd(monthYm: string, endDateYmd: string | null | undefined): boolean {
@@ -301,6 +417,19 @@ const Forecast: React.FC = () => {
   const [expandedDeliveries, setExpandedDeliveries] = useState<Set<string>>(new Set());
   /** Ressources dont le bloc prestations prévisionnelles est replié (déplié par défaut). */
   const [collapsedPlannedResources, setCollapsedPlannedResources] = useState<Set<number>>(new Set());
+  /** Année en cours repliée en une colonne, ou dépliée en trimestres. */
+  const [currentYearOpen, setCurrentYearOpen] = useState(true);
+  /** Trimestres repliés. Le trimestre en cours et le T4 de l’année suivante sont ouverts. */
+  const [quarterOpen, setQuarterOpen] = useState<Record<string, boolean>>(() => {
+    const year = new Date().getFullYear();
+    const currentQuarter = Math.floor(new Date().getMonth() / 3) + 1;
+    const open: Record<string, boolean> = {};
+    for (let quarter = 1; quarter <= 4; quarter += 1) {
+      open[`${year}-Q${quarter}`] = quarter === currentQuarter;
+    }
+    open[`${year + 1}-Q4`] = true;
+    return open;
+  });
   
   // Données prévisionnelles et jours commandés indexés par prestation
   const [forecastByDeliveryId, setForecastByDeliveryId] = useState<Record<string, Record<string, number>>>({});
@@ -363,15 +492,28 @@ const Forecast: React.FC = () => {
     editingPlannedMonthRef.current = editingPlannedMonth;
   }, [editingPlannedMonth]);
 
-  /** Mois jan–déc de l’année en cours (aligné avec les absences Boond synchronisées). */
+  /** Mois de l’année en cours et de l’année suivante, pour saisir temps et prévisionnels. */
   const gridYear = new Date().getFullYear();
-  const gridMonths = useMemo(() => {
-    const months: string[] = [];
-    for (let month = 1; month <= 12; month++) {
-      months.push(`${gridYear}-${String(month).padStart(2, '0')}`);
+  const forecastYear = gridYear + 1;
+  const gridMonths = useMemo(
+    () => horizonMonths(gridYear, forecastYear),
+    [gridYear, forecastYear]
+  );
+  const toggleForecastGroup = useCallback((toggle: ForecastFoldControl) => {
+    if (toggle.scope === 'year') {
+      setCurrentYearOpen((open) => !open);
+      return;
     }
-    return months;
-  }, [gridYear]);
+    setQuarterOpen((current) => ({ ...current, [toggle.id]: !toggle.expanded }));
+  }, []);
+  const forecastColumns = useMemo(
+    () => forecastGridColumns(gridMonths, gridYear, forecastYear, currentYearOpen, quarterOpen),
+    [gridMonths, gridYear, forecastYear, currentYearOpen, quarterOpen]
+  );
+  const entryMonths = useMemo(
+    () => forecastColumns.flatMap((column) => (column.kind === 'month' ? [column.month] : [])),
+    [forecastColumns]
+  );
 
   const fetchForecast = useCallback(async (period?: ForecastPeriodOverride) => {
     const filterStart = period?.startDate ?? startDate;
@@ -1326,11 +1468,11 @@ const Forecast: React.FC = () => {
     ) => {
       if (e.key === 'Tab') {
         e.preventDefault();
-        const monthIdx = gridMonths.indexOf(month);
+        const monthIdx = entryMonths.indexOf(month);
         const step = e.shiftKey ? -1 : 1;
         const endDate = getDeliveryEndDate(deliveryId, resourceId);
-        for (let i = monthIdx + step; i >= 0 && i < gridMonths.length; i += step) {
-          const nextMonth = gridMonths[i];
+        for (let i = monthIdx + step; i >= 0 && i < entryMonths.length; i += step) {
+          const nextMonth = entryMonths[i];
           if (!isMonthBeyondDeliveryEnd(nextMonth, endDate)) {
             beginDeliveryForecastEdit(deliveryId, resourceId, nextMonth);
             return;
@@ -1354,7 +1496,7 @@ const Forecast: React.FC = () => {
       }
     },
     [
-      gridMonths,
+      entryMonths,
       commitForecastEdit,
       beginDeliveryForecastEdit,
       getDeliveryEndDate,
@@ -1401,12 +1543,10 @@ const Forecast: React.FC = () => {
     Map<string, { [month: string]: { days: number; hours: number } } | null>
   >(new Map());
   const consumedDaysCacheRef = useRef<Map<string, number>>(new Map());
-  const cumulativePrevYearCacheRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     timesheetLookupCacheRef.current.clear();
     consumedDaysCacheRef.current.clear();
-    cumulativePrevYearCacheRef.current.clear();
   }, [timesheetsAggregate]);
 
   /** Cherche les temps saisis (agrégat) pour une ressource × prestation. */
@@ -1454,27 +1594,6 @@ const Forecast: React.FC = () => {
     month: string
   ): number => lookupTimesheetData(deliveryId, resourceId)?.[month]?.days || 0;
 
-  /** Cumul jours saisis sur l’année précédente (colonne de gauche du tableau). */
-  const get2025Cumulative = (deliveryId: string | number, resourceId: number): number => {
-    const cacheKey = `${resourceId}|${String(deliveryId)}|${previousYear}`;
-    if (cumulativePrevYearCacheRef.current.has(cacheKey)) {
-      return cumulativePrevYearCacheRef.current.get(cacheKey) || 0;
-    }
-
-    const foundData = lookupTimesheetData(deliveryId, resourceId);
-    if (!foundData) return 0;
-
-    let total = 0;
-    Object.keys(foundData).forEach((month) => {
-      if (month.startsWith(`${previousYear}-`)) {
-        total += foundData[month].days || 0;
-      }
-    });
-
-    cumulativePrevYearCacheRef.current.set(cacheKey, total);
-    return total;
-  };
-
   // Jours consommés (tous mois, toutes années confondues) pour un duo ressource × prestation.
   // Utilisé intensivement dans le rendu "projects-list".
   const getConsumedDays = (deliveryId: string | number, resourceId: number): number => {
@@ -1496,7 +1615,7 @@ const Forecast: React.FC = () => {
   // CA pré-calculé pour éviter de refaire des recherches variants-ID
   // dans timesheetsAggregate à chaque render.
   const resourceCAByYear = useMemo(() => {
-    const years = [previousYear, gridYear];
+    const years = [previousYear, gridYear, forecastYear];
     const out: Record<string, Record<number, number>> = {};
 
     resources.forEach((resource) => {
@@ -1537,7 +1656,7 @@ const Forecast: React.FC = () => {
     });
 
     return out;
-  }, [resources, lookupTimesheetData, gridYear, previousYear, plannedDeliveriesByResource]);
+  }, [resources, lookupTimesheetData, gridYear, forecastYear, previousYear, plannedDeliveriesByResource]);
 
   // Formater le nom du mois
   const formatMonthName = (month: string): string => {
@@ -1822,6 +1941,9 @@ const Forecast: React.FC = () => {
                       <span className="resource-ca">
                         CA {gridYear}: {(resourceCAByYear[String(resource.id)]?.[gridYear] ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €
                       </span>
+                      <span className="resource-ca">
+                        CA {forecastYear}: {(resourceCAByYear[String(resource.id)]?.[forecastYear] ?? 0).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €
+                      </span>
                       <span className="projects-count">{resource.projects.length} prestation{resource.projects.length > 1 ? 's' : ''}</span>
                       <span className="expand-icon">{isExpanded ? '▼' : '▶'}</span>
                     </div>
@@ -1832,11 +1954,7 @@ const Forecast: React.FC = () => {
                           {(() => {
                             const resAbs = getAbsenceMapForResource(absenceByResource, resource.id);
                             const months = gridMonths;
-                            const gridYearLocal = gridYear;
-                            const prevYear = gridYearLocal - 1;
-                            const totalPrevYear = sumAbsencesForYear(resAbs, prevYear);
                             const maxDays = Math.max(
-                              totalPrevYear,
                               ...months.map((m) => resAbs[m] || 0),
                               1
                             );
@@ -1849,25 +1967,44 @@ const Forecast: React.FC = () => {
                                         <th className="forecast-absences-corner" scope="row">
                                           Absences
                                         </th>
-                                        <th className="forecast-absences-month-head" scope="col">
-                                          <span className="forecast-absences-month-primary">{prevYear}</span>
-                                          <span
-                                            className="forecast-absences-month-workdays"
-                                            title={`${countWorkdaysInYear(prevYear, holidayYmdSet)} jours ouvrés en ${prevYear} (lun–ven, fériés métropole exclus)`}
-                                          >
-                                            {countWorkdaysInYear(prevYear, holidayYmdSet)}
-                                          </span>
-                                        </th>
-                                        {months.map((month) => {
-                                          const ouv = countWorkdaysInMonth(month, holidayYmdSet);
+                                        {forecastColumns.map((column) => {
+                                          if (column.kind === 'group') {
+                                            const ouv = column.months.reduce(
+                                              (sum, month) => sum + countWorkdaysInMonth(month, holidayYmdSet),
+                                              0
+                                            );
+                                            return (
+                                              <th
+                                                key={column.key}
+                                                className="forecast-absences-month-head"
+                                                scope="col"
+                                              >
+                                                <ForecastColumnToggles
+                                                  toggles={column.toggles}
+                                                  onToggle={toggleForecastGroup}
+                                                />
+                                                <span
+                                                  className="forecast-absences-month-workdays"
+                                                  title={`${ouv} jours ouvrés (lun–ven, fériés métropole exclus)`}
+                                                >
+                                                  {ouv}
+                                                </span>
+                                              </th>
+                                            );
+                                          }
+                                          const ouv = countWorkdaysInMonth(column.month, holidayYmdSet);
                                           return (
                                             <th
-                                              key={month}
+                                              key={column.month}
                                               className="forecast-absences-month-head"
                                               scope="col"
                                             >
+                                              <ForecastColumnToggles
+                                                toggles={column.toggles}
+                                                onToggle={toggleForecastGroup}
+                                              />
                                               <span className="forecast-absences-month-primary">
-                                                {formatMonthName(month)}
+                                                {formatMonthName(column.month)}
                                               </span>
                                               <span
                                                 className="forecast-absences-month-workdays"
@@ -1883,19 +2020,26 @@ const Forecast: React.FC = () => {
                                         <th className="forecast-absences-corner" scope="row">
                                           Nombre
                                         </th>
-                                        <td
-                                          className="forecast-absences-cell"
-                                          style={{
-                                            backgroundColor: absenceCellBackground(totalPrevYear, maxDays)
-                                          }}
-                                        >
-                                          {totalPrevYear > 0 ? totalPrevYear.toFixed(1) : '—'}
-                                        </td>
-                                        {months.map((month) => {
-                                          const d = resAbs[month] || 0;
+                                        {forecastColumns.map((column) => {
+                                          if (column.kind === 'group') {
+                                            const d = sumMonthDays(column.months, (month) => resAbs[month] || 0);
+                                            return (
+                                              <td
+                                                key={column.key}
+                                                className="forecast-absences-cell"
+                                                style={{
+                                                  backgroundColor: absenceCellBackground(d, maxDays)
+                                                }}
+                                                title={`Total ${column.label}`}
+                                              >
+                                                {d > 0 ? d.toFixed(1) : '—'}
+                                              </td>
+                                            );
+                                          }
+                                          const d = resAbs[column.month] || 0;
                                           return (
                                             <td
-                                              key={month}
+                                              key={column.month}
                                               className="forecast-absences-cell"
                                               style={{
                                                 backgroundColor: absenceCellBackground(d, maxDays)
@@ -1917,9 +2061,8 @@ const Forecast: React.FC = () => {
                               plannedDeliveriesByResource,
                               resource.id
                             );
-                            const months = gridMonths;
-                            const editablePlannedMonths = months.filter((m) =>
-                              isPlannedMonthEditable(m, gridYear)
+                            const editablePlannedMonths = entryMonths.filter((m) =>
+                              isPlannedMonthEditable(m, forecastYear)
                             );
                             const isPlannedExpanded = !collapsedPlannedResources.has(resource.id);
                             return (
@@ -2020,17 +2163,45 @@ const Forecast: React.FC = () => {
                                           <th className="forecast-planned-corner forecast-planned-corner-head" scope="row">
                                             Prestation
                                           </th>
-                                          {months.map((month) => {
-                                            const ouv = countWorkdaysInMonth(month, holidayYmdSet);
-                                            const editable = isPlannedMonthEditable(month, gridYear);
+                                          {forecastColumns.map((column) => {
+                                            if (column.kind === 'group') {
+                                              const ouv = column.months.reduce(
+                                                (sum, month) => sum + countWorkdaysInMonth(month, holidayYmdSet),
+                                                0
+                                              );
+                                              return (
+                                                <th
+                                                  key={column.key}
+                                                  className="forecast-planned-month-head"
+                                                  scope="col"
+                                                >
+                                                  <ForecastColumnToggles
+                                                    toggles={column.toggles}
+                                                    onToggle={toggleForecastGroup}
+                                                  />
+                                                  <span
+                                                    className="forecast-planned-month-workdays"
+                                                    title={`${ouv} jours ouvrés (lun–ven, fériés métropole exclus)`}
+                                                  >
+                                                    {ouv}
+                                                  </span>
+                                                </th>
+                                              );
+                                            }
+                                            const ouv = countWorkdaysInMonth(column.month, holidayYmdSet);
+                                            const editable = isPlannedMonthEditable(column.month, forecastYear);
                                             return (
                                               <th
-                                                key={month}
+                                                key={column.month}
                                                 className={`forecast-planned-month-head ${editable ? '' : 'forecast-planned-month-head--locked'}`}
                                                 scope="col"
                                               >
+                                                <ForecastColumnToggles
+                                                  toggles={column.toggles}
+                                                  onToggle={toggleForecastGroup}
+                                                />
                                                 <span className="forecast-planned-month-primary">
-                                                  {formatMonthName(month)}
+                                                  {formatMonthName(column.month)}
                                                 </span>
                                                 <span
                                                   className="forecast-planned-month-workdays"
@@ -2136,9 +2307,27 @@ const Forecast: React.FC = () => {
                                                 />
                                               </div>
                                             </th>
-                                            {months.map((month) => {
+                                            {forecastColumns.map((column) => {
+                                              if (column.kind === 'group') {
+                                                const forecastDays = sumMonthDays(
+                                                  column.months,
+                                                  (month) => planned.forecast?.[month] ?? 0
+                                                );
+                                                return (
+                                                  <td
+                                                    key={column.key}
+                                                    className="forecast-planned-cell forecast-planned-cell-muted"
+                                                    title={`Total ${column.label}. Déplier pour saisir.`}
+                                                  >
+                                                    <span className="forecast-planned-locked-value">
+                                                      {forecastDays > 0 ? forecastDays.toFixed(1) : '—'}
+                                                    </span>
+                                                  </td>
+                                                );
+                                              }
+                                              const month = column.month;
                                               const forecastDays = planned.forecast?.[month] ?? 0;
-                                              const editable = isPlannedMonthEditable(month, gridYear);
+                                              const editable = isPlannedMonthEditable(month, forecastYear);
                                               const isEditing =
                                                 editingPlannedMonth?.resourceId === planned.resourceId &&
                                                 editingPlannedMonth?.scenario === planned.scenario &&
@@ -2241,7 +2430,6 @@ const Forecast: React.FC = () => {
                             const isDeliveryExpanded = expandedDeliveries.has(deliveryId);
                             const actualTimes = getActualTimesForDelivery(project.id, resource.id);
                             const forecastTimes = forecastByDeliveryId[deliveryId] || {};
-                            const actualPrevYearCum = get2025Cumulative(project.id, resource.id);
                             
                             // Utiliser les jours commandés depuis la prestation déjà chargée
                             const orderedDays = project.orderedDays !== null && project.orderedDays !== undefined 
@@ -2311,24 +2499,47 @@ const Forecast: React.FC = () => {
                                     <thead>
                                       <tr>
                                         <th className="table-row-label"></th>
-                                        <th className="table-header">{new Date().getFullYear() - 1}</th>
-                                        {gridMonths.map((month) => (
-                                          <th key={month} className="table-header">
-                                            {formatMonthName(month)}
-                                          </th>
-                                        ))}
+                                        {forecastColumns.map((column) => {
+                                          if (column.kind === 'group') {
+                                            return (
+                                              <th key={column.key} className="table-header">
+                                                <ForecastColumnToggles
+                                                  toggles={column.toggles}
+                                                  onToggle={toggleForecastGroup}
+                                                />
+                                              </th>
+                                            );
+                                          }
+                                          return (
+                                            <th key={column.month} className="table-header">
+                                              <ForecastColumnToggles
+                                                toggles={column.toggles}
+                                                onToggle={toggleForecastGroup}
+                                              />
+                                              {formatMonthName(column.month)}
+                                            </th>
+                                          );
+                                        })}
                                       </tr>
                                     </thead>
                                     <tbody>
                                       {/* Ligne Temps saisi */}
                                       <tr className="forecast-row">
                                         <td className="table-row-label">Temps saisi</td>
-                                        <td className="table-cell actual-cell">
-                                          <span className={actualPrevYearCum > 0 ? 'has-hours' : 'no-hours'}>
-                                            {actualPrevYearCum > 0 ? actualPrevYearCum.toFixed(1) : '-'}
-                                          </span>
-                                        </td>
-                                        {gridMonths.map((month) => {
+                                        {forecastColumns.map((column) => {
+                                          if (column.kind === 'group') {
+                                            const actualDays = sumMonthDays(column.months, (month) =>
+                                              getActualDaysForMonth(project.id, resource.id, month)
+                                            );
+                                            return (
+                                              <td key={column.key} className="table-cell actual-cell" title={`Total ${column.label}`}>
+                                                <span className={actualDays > 0 ? 'has-hours' : 'no-hours'}>
+                                                  {actualDays > 0 ? actualDays.toFixed(1) : '-'}
+                                                </span>
+                                              </td>
+                                            );
+                                          }
+                                          const month = column.month;
                                           const actualDays = getActualDaysForMonth(project.id, resource.id, month);
                                           return (
                                             <td key={month} className="table-cell actual-cell">
@@ -2342,10 +2553,32 @@ const Forecast: React.FC = () => {
                                       {/* Ligne Temps prévisionnel */}
                                       <tr className="forecast-row">
                                         <td className="table-row-label">Temps prévisionnel</td>
-                                        <td className="table-cell forecast-cell">
-                                          <span className="no-forecast">-</span>
-                                        </td>
-                                        {gridMonths.map((month) => {
+                                        {forecastColumns.map((column) => {
+                                          if (column.kind === 'group') {
+                                            const forecastDays = sumMonthDays(
+                                              column.months,
+                                              (month) => forecastTimes[month] ?? 0
+                                            );
+                                            const beyond = column.months.every((month) =>
+                                              isMonthBeyondDeliveryEnd(month, project.endDate)
+                                            );
+                                            return (
+                                              <td
+                                                key={column.key}
+                                                className={`table-cell forecast-cell ${beyond ? 'beyond-end-date beyond-end-date--locked' : ''}`}
+                                                title={
+                                                  beyond
+                                                    ? 'Prestation terminée'
+                                                    : `Total ${column.label}. Déplier pour saisir.`
+                                                }
+                                              >
+                                                <span className={forecastDays > 0 ? 'has-forecast' : 'no-forecast'}>
+                                                  {forecastDays > 0 ? forecastDays.toFixed(1) : '—'}
+                                                </span>
+                                              </td>
+                                            );
+                                          }
+                                          const month = column.month;
                                           const forecastDays = forecastTimes[month] ?? 0;
                                           const actualDays = actualTimes[month] ?? 0;
                                           const isEditing =

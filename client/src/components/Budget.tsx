@@ -73,6 +73,10 @@ interface BudgetData {
   simulationsAvailable?: boolean;
   simulations?: BudgetSimulation[];
   activeSimulationId?: number | null;
+  structureCosts?: {
+    months: Array<{ month: number; salaries: number; external: number; total: number }>;
+    priorMonths: Array<{ month: number; salaries: number; external: number; total: number }> | null;
+  };
 }
 
 interface BudgetSimulationHire {
@@ -113,7 +117,6 @@ type GapSense = 'revenue' | 'charge' | 'neutral';
 type NoticeTone = 'success' | 'info' | 'error';
 type BudgetView = 'pilotage' | 'construction' | 'scenarios' | 'hypotheses';
 
-const GAP_ATTENTION_PERCENT = 5;
 const VIEWS: Array<{ id: BudgetView; label: string; icon: string }> = [
   {
     id: 'pilotage',
@@ -151,15 +154,15 @@ function currentQuarterKey(now = new Date()) {
   return QUARTERS[Math.floor(now.getMonth() / 3)].key;
 }
 
-function signedEuro(value: number) {
-  const amount = Math.abs(value).toLocaleString('fr-FR', {
-    style: 'currency',
-    currency: 'EUR',
-    maximumFractionDigits: 0,
-  });
-  if (value > 0) return `+${amount}`;
-  if (value < 0) return `−${amount}`;
-  return amount;
+function shareOfTotal(part: number, total: number): number | null {
+  if (!Number.isFinite(part) || !Number.isFinite(total) || total === 0) return null;
+  return Math.round(((part / total) * 100) * 10) / 10;
+}
+
+function shareLabel(part: number, total: number) {
+  const share = shareOfTotal(part, total);
+  if (share == null) return '—';
+  return `${share.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
 }
 
 function percentLabel(current: number, previous: number) {
@@ -180,29 +183,19 @@ function gapSummary(current: number, previous: number | null, sense: GapSense) {
   const euros = current - previous;
   return (
     <span className={`budget-gap-inline budget-gap-cell--${gapTone(sense, euros)}`}>
-      {percentLabel(current, previous)} · {signedEuro(euros)}
+      {percentLabel(current, previous)}
     </span>
   );
 }
 
 function gapCells(current: number, previous: number | null, sense: GapSense) {
   if (previous == null) {
-    return (
-      <>
-        <td className="budget-prior-cell">—</td>
-        <td className="budget-prior-cell">—</td>
-      </>
-    );
+    return <td className="budget-prior-cell">—</td>;
   }
   const euros = current - previous;
   const tone = gapTone(sense, euros);
   const className = `budget-prior-cell budget-gap-cell budget-gap-cell--${tone}`;
-  return (
-    <>
-      <td className={className}>{percentLabel(current, previous)}</td>
-      <td className={className}>{signedEuro(euros)}</td>
-    </>
-  );
+  return <td className={className}>{percentLabel(current, previous)}</td>;
 }
 
 const ACCOUNT_LABELS: Record<string, string> = {
@@ -688,7 +681,15 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
     const response = await apiFetch('/api/budget/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...data.settings, year, rexRate: next }),
+      body: JSON.stringify({
+        year,
+        employerContributionRate: data.settings.employerContributionRate,
+        employeeContributionRate: data.settings.employeeContributionRate,
+        vacationBonusRate: data.settings.vacationBonusRate,
+        socialTaxRate: data.settings.socialTaxRate,
+        employerMealTicketAmount: data.settings.employerMealTicketAmount,
+        rexRate: next,
+      }),
     });
     const body = await response.json();
     if (!response.ok || !body.success) {
@@ -924,81 +925,15 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
   );
   const annualOrNull = (valueForMonth?: (monthIndex: number) => number) =>
     valueForMonth ? annualTotal(valueForMonth) : null;
-  const attentionPosts = data
-    ? [
-        {
-          key: 'ca-budget',
-          label: 'CA budget',
-          sense: 'revenue' as const,
-          groupKey: undefined,
-          current: annualTotal((monthIndex) => data.months[monthIndex].caBudget),
-          previous: annualOrNull(priorValue('ca-budget')),
-        },
-        ...(data.settings.showEmbeddedRevenue
-          ? [
-              {
-                key: 'ca-embedded',
-                label: 'CA embarqué',
-                sense: 'revenue' as const,
-                groupKey: undefined,
-                current: annualTotal((monthIndex) => data.months[monthIndex].embeddedRevenue),
-                previous: annualOrNull(priorValue('ca-embedded')),
-              },
-            ]
-          : []),
-        ...(showDelta
-          ? [
-              {
-                key: 'ca-delta',
-                label: 'Delta CA',
-                sense: 'neutral' as const,
-                groupKey: undefined,
-                current: annualTotal(
-                  (monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].embeddedRevenue
-                ),
-                previous: annualOrNull(priorValue('ca-delta')),
-              },
-            ]
-          : []),
-        ...groups.map((group) => ({
-          key: group.key,
-          label: group.label,
-          sense: 'charge' as const,
-          groupKey: group.key,
-          current: annualTotal(group.valueForMonth),
-          previous: annualOrNull(
-            priorValue(group.key, priorGroups.find((item) => item.key === group.key)?.valueForMonth)
-          ),
-        })),
-        {
-          key: 'total-charges',
-          label: 'Total charges',
-          sense: 'charge' as const,
-          groupKey: undefined,
-          current: annualTotal((monthIndex) => data.months[monthIndex].totalExpenses),
-          previous: annualOrNull(priorValue('total-charges')),
-        },
-        {
-          key: 'resultat',
-          label: 'Résultat',
-          sense: 'revenue' as const,
-          groupKey: undefined,
-          current: annualTotal(
-            (monthIndex) => data.months[monthIndex].caBudget - data.months[monthIndex].totalExpenses
-          ),
-          previous: annualOrNull(priorValue('resultat')),
-        },
-      ].filter((post) => {
-        if (post.previous == null) return false;
-        const percent = yearOverYearPercent(post.current, post.previous);
-        return percent != null && Math.abs(percent) >= GAP_ATTENTION_PERCENT;
-      })
-    : [];
-  const openPost = (groupKey?: string) => {
-    setView('construction');
-    if (!groupKey) return;
-    setExpandedChargeGroups((current) => ({ ...current, [groupKey]: true }));
-  };
+  const structureAnnual = data
+    ? annualTotal((monthIndex) => data.structureCosts?.months?.[monthIndex]?.total ?? 0)
+    : 0;
+  const structurePriorAnnual = data?.structureCosts?.priorMonths
+    ? annualTotal((monthIndex) => data.structureCosts?.priorMonths?.[monthIndex]?.total ?? 0)
+    : null;
+  const totalChargesAnnual = data
+    ? annualTotal((monthIndex) => data.months[monthIndex].totalExpenses)
+    : 0;
   const publishNotice = (text: string, tone: NoticeTone) => setNoticeState({ text, tone });
 
   return (
@@ -1161,24 +1096,22 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
                 )}
               </article>
             )}
+            <article
+              className="budget-kpi"
+              data-testid="budget-structure-costs"
+              title="Part des frais de structure dans les charges totales, masse salariale comprise. Le montant en euros est en dessous. Une hausse par rapport à n-1 est une tension."
+            >
+              <span>Frais de structure</span>
+              <strong>{shareLabel(structureAnnual, totalChargesAnnual)}</strong>
+              <em className="budget-kpi-amount">{euro(structureAnnual)}</em>
+              {structurePriorAnnual != null && (
+                <span className="budget-kpi-prior">
+                  {year - 1} : {euro(structurePriorAnnual)}
+                </span>
+              )}
+              {gapSummary(structureAnnual, structurePriorAnnual, 'charge')}
+            </article>
           </div>
-          <h2>Écarts à regarder</h2>
-          <p className="budget-help">Postes dont l’écart annuel atteint {GAP_ATTENTION_PERCENT} %.</p>
-          {attentionPosts.length === 0 ? (
-            <p className="budget-help">Les écarts annuels restent sous {GAP_ATTENTION_PERCENT} %.</p>
-          ) : (
-            <ul className="budget-attention">
-              {attentionPosts.map((post) => (
-                <li key={post.key}>
-                  <button type="button" onClick={() => openPost(post.groupKey)}>
-                    <span>{post.label}</span>
-                    <strong>{euro(post.current)}</strong>
-                    {gapSummary(post.current, post.previous, post.sense)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
       )}
 
@@ -1230,13 +1163,6 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
                   >
                     % n-1
                   </th>
-                  <th
-                    rowSpan={2}
-                    className="budget-prior-header"
-                    title={`Écart en euros sur la même base que le % n-1, année ${year - 1}`}
-                  >
-                    € n-1
-                  </th>
                   {QUARTERS.map((quarter) => {
                     const expanded = expandedQuarters[quarter.key];
                     return (
@@ -1274,7 +1200,7 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
               </thead>
               <tbody>
                 <tr className="budget-section-row">
-                  <td colSpan={periodColumnCount + 4}>Produits</td>
+                  <td colSpan={periodColumnCount + 3}>Produits</td>
                 </tr>
                 {renderBudgetRow(
                   'ca-budget',
@@ -1306,7 +1232,7 @@ const Budget: React.FC<{ onOpenSettings?: (year: number) => void }> = ({ onOpenS
                     'neutral'
                   )}
                 <tr className="budget-section-row">
-                  <td colSpan={periodColumnCount + 4}>Charges</td>
+                  <td colSpan={periodColumnCount + 3}>Charges</td>
                 </tr>
                 {groups.map((group) => {
                   const priorGroup = priorGroups.find((item) => item.key === group.key);

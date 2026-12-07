@@ -15,6 +15,7 @@ import {
 } from '../utils/plannedScenarios';
 import { hasDateRetourPrevisionnelle, isMonthBeforeProvisionalReturn } from '../utils/resourceStatus';
 import { getActiveReturnDate, type ResourceMetadataEntry } from '../utils/resourceReturnDate';
+import { currentMonthKey, getSynthesisDeliveryDays } from '../utils/forecastMonthDays';
 
 interface Project {
   id: string | number;
@@ -522,29 +523,41 @@ const Report: React.FC<ReportProps> = ({ initialReport }) => {
     return totalActual;
   };
 
-  // Calculer la valeur totale (saisis + prévisionnels Boond + scénarios manuels) pour une ressource et un mois
+  // Jours affichés : réalisé des mois passés, prévisionnel seulement là où il n'a pas déjà été pointé.
   const getTotalValue = (resourceId: number, month: string): number => {
-    const resource = resources.find(r => r.id === resourceId);
-    let totalActual = getActualDays(resourceId, month);
-    let totalForecast = 0;
+    const resourceIdStr = String(resourceId);
+    const resource = resources.find((r) => r.id === resourceId);
+    const resourceData = timesheetsAggregate[resourceIdStr] || {};
+    const todayMonth = currentMonthKey();
 
+    const deliveryIds = new Set<string>();
+    Object.keys(resourceData).forEach((deliveryId) => {
+      if (deliveryId && deliveryId !== '0') deliveryIds.add(String(deliveryId));
+    });
     if (resource && resource.projects) {
       resource.projects.forEach((project) => {
-        const deliveryId = String(project.id);
-        const deliveryForecast = forecastData[deliveryId];
-        if (deliveryForecast && deliveryForecast.forecast) {
-          totalForecast += deliveryForecast.forecast[month] || 0;
-        }
+        const deliveryId = String(project.id ?? '');
+        if (deliveryId && deliveryId !== '0') deliveryIds.add(deliveryId);
       });
     }
 
+    let total = 0;
+    deliveryIds.forEach((deliveryId) => {
+      const actualDays = resourceData[deliveryId]?.[month]?.days || 0;
+      const forecastDays = forecastData[deliveryId]?.forecast?.[month] || 0;
+      total += getSynthesisDeliveryDays(month, todayMonth, actualDays, forecastDays);
+    });
+
+    // Les scénarios manuels sont du prévisionnel : ils ne s'ajoutent plus une fois le mois passé.
+    if (month < todayMonth) return total;
+
     const plannedDays = getPlannedDaysForMonth(
-      plannedDeliveriesByResource[String(resourceId)],
+      plannedDeliveriesByResource[resourceIdStr],
       month,
       parsedScenarioFilter
     );
 
-    return totalActual + totalForecast + plannedDays;
+    return total + plannedDays;
   };
 
   const shouldGrayCell = (resource: ResourceWithProjects, month: string): boolean => {

@@ -27,7 +27,7 @@ test('le prévisionnel reste utilisé sans temps saisi sur le mois courant', () 
   );
 });
 
-test('les autres mois non clôturés conservent le calcul existant', () => {
+test('les mois futurs non clôturés conservent le calcul existant', () => {
   assert.equal(
     getForecastRevenueDays({
       month: '2026-11',
@@ -36,5 +36,29 @@ test('les autres mois non clôturés conservent le calcul existant', () => {
       forecastDays: 12,
     }),
     14
+  );
+});
+
+test('un mois passé ne compte que le réalisé, pas le prévisionnel', () => {
+  assert.equal(
+    getForecastRevenueDays({
+      month: '2026-10',
+      currentMonth: '2026-12',
+      actualDays: 21,
+      forecastDays: 20,
+    }),
+    21
+  );
+});
+
+test('un mois passé sans réalisé ignore le prévisionnel resté en base', () => {
+  assert.equal(
+    getForecastRevenueDays({
+      month: '2026-10',
+      currentMonth: '2026-12',
+      actualDays: 0,
+      forecastDays: 22,
+    }),
+    0
   );
 });

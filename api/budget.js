@@ -10,6 +10,8 @@ const {
   deleteBudgetSimulation,
   addSimulationHire,
   deleteSimulationHire,
+  getStructureCostEditor,
+  saveStructureCosts,
 } = require('../lib/budgetService');
 
 function routePath(req) {
@@ -61,6 +63,18 @@ async function budgetHandler(req, res) {
   if (hireDeleteMatch && req.method === 'DELETE') {
     await deleteSimulationHire(Number(hireDeleteMatch[1]), yearFrom(req));
     return res.status(200).json({ success: true });
+  }
+  if (route === 'structure-costs' && req.method === 'GET') {
+    return res.status(200).json({
+      success: true,
+      data: await getStructureCostEditor(yearFrom(req)),
+    });
+  }
+  if (route === 'structure-costs' && req.method === 'POST') {
+    return res.status(200).json({
+      success: true,
+      data: await saveStructureCosts(yearFrom(req), req.body || {}),
+    });
   }
   if (route === 'settings' && req.method === 'POST') {
     return res.status(200).json({

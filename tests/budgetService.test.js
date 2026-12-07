@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const {
   normalizeBusinessLabel,
   isEligiblePayrollResource,
+  isEligibleStructureResource,
   monthHasStarted,
   calculateBudgetRevenue,
   categoryForExpenseAccount,
@@ -17,6 +18,14 @@ const {
   yearOverYearPercent,
   isClosedComparisonMonth,
   buildPriorYearComparison,
+  structureSalaryForMonth,
+  structureCostComposition,
+  sumEligibleBudgetLines,
+  buildStructureAccountChoices,
+  normalizeStructureAccount,
+  budgetSettingsPayload,
+  settingsFromRow,
+  settingsToRow,
 } = require('../lib/budgetService');
 
 test('normalise les accents, la ponctuation et la casse des libellés métier', () => {
@@ -221,6 +230,138 @@ test('compare les mois passés au compte de résultat et les mois restants au pr
   assert.equal(june.groups.external, 160);
   assert.equal(comparison.months[0].source, 'forecast');
   assert.equal(comparison.months[11].source, 'forecast');
+});
+
+test('limite les frais de structure aux internes staff ou directeurs', () => {
+  const cases = [
+    { typeLabel: 'Responsable RH', stateLabel: 'Staff', included: true },
+    { typeLabel: 'Structure', stateLabel: 'Staff', included: true },
+    { typeLabel: 'Chargé.e de recrutement', stateLabel: 'Staff', included: true },
+    { typeLabel: 'Consultant.e Interne', stateLabel: 'Staff', included: true },
+    { typeLabel: 'Directeur', stateLabel: 'En mission', included: true },
+    { typeLabel: 'Directrice', stateLabel: 'En mission', included: true },
+    { typeLabel: 'Directeur commercial', stateLabel: 'Intercontrat', included: true },
+    { typeLabel: 'Directrice administrative et financiére', stateLabel: 'En mission', included: true },
+    { typeLabel: 'Consultant.e Externe', stateLabel: 'Staff', included: false },
+    { typeLabel: 'Consultant.e Externe', stateLabel: 'En mission', included: false },
+    { typeLabel: 'Sous-traitant', stateLabel: 'Staff', included: false },
+    { typeLabel: 'Tests Divers - pas de suivi / à suppr ?', stateLabel: 'Staff', included: false },
+    { typeLabel: 'Consultant.e Interne', stateLabel: 'En mission', included: false },
+    { typeLabel: 'Consultant.e Interne FAJ', stateLabel: 'Intercontrat', included: false },
+    { typeLabel: 'Directeur', stateLabel: 'Sortie', included: true },
+    { typeLabel: 'Responsable RH', stateLabel: 'Futur sortant', included: false },
+    { typeLabel: 'Directeur commercial', stateLabel: 'FUTUR SORTANT', included: true },
+  ];
+  cases.forEach((resource) => {
+    assert.equal(
+      isEligibleStructureResource(resource),
+      resource.included,
+      `${resource.typeLabel} / ${resource.stateLabel}`
+    );
+  });
+
+  const resources = cases.map((resource, index) => ({
+    ...resource,
+    id: index + 1,
+    grossMonthlySalary: 1000,
+  }));
+  const percents = resources.map((resource) => ({ resourceId: resource.id, percent: 100 }));
+  const includedCount = cases.filter((resource) => resource.included).length;
+  assert.equal(structureCostComposition(resources, 0, percents).salaries, includedCount * 1000);
+});
+
+test('compose les frais de structure selon les ressources et comptes cochés', () => {
+  const resources = [
+    { id: 1, typeLabel: 'Structure', stateLabel: 'En mission', grossMonthlySalary: 3000 },
+    { id: 2, typeLabel: 'Responsable RH', stateLabel: 'Staff', grossMonthlySalary: 1200 },
+    { id: 3, typeLabel: 'Directeur', stateLabel: 'En mission', grossMonthlySalary: 3000 },
+    {
+      id: 4,
+      typeLabel: 'Directrice administrative et financière',
+      stateLabel: 'Staff',
+      grossMonthlySalary: 3000,
+    },
+    { id: 5, typeLabel: 'Directeur commercial', stateLabel: 'En mission', grossMonthlySalary: 3000 },
+    { id: 6, typeLabel: 'Consultant.e Interne', stateLabel: 'En mission', grossMonthlySalary: 4000 },
+    { id: 7, typeLabel: 'Directeur commercial', stateLabel: 'Sortie', grossMonthlySalary: 8000 },
+    { id: 8, typeLabel: 'Structure', stateLabel: 'Staff', grossMonthlySalary: 3000 },
+    { id: 9, typeLabel: 'Staff', stateLabel: 'Futur sortant', grossMonthlySalary: 4000 },
+  ];
+  const percents = [
+    { resourceId: 1, percent: 100 },
+    { resourceId: 3, percent: 25 },
+    { resourceId: 7, percent: 100 },
+    { resourceId: 8, percent: 33.33 },
+    { resourceId: 9, percent: 100 },
+  ];
+  const lines = [
+    { account: '6064100', accountLabel: 'Logiciels', category: 'external_purchases', amount: 2108 },
+    { account: '6351110', accountLabel: 'CVAE', category: 'taxes', amount: 250 },
+    { account: '641100', accountLabel: 'Salaires', category: 'salaries', amount: 9000 },
+    { account: '645100', accountLabel: 'Charges sociales', category: 'social_charges', amount: 400 },
+  ];
+  const ticked = [{ account: '6064100', accountLabel: 'Logiciels' }];
+  const external = sumEligibleBudgetLines(lines, ticked);
+  assert.equal(external, 2108);
+  const composition = structureCostComposition(resources, external, percents);
+  assert.equal(composition.salaries, 9749.9);
+  assert.equal(composition.external, 2108);
+  assert.equal(composition.total, 11857.9);
+  assert.equal(structureCostComposition(resources, 0, []).salaries, 0);
+
+  const rates = new Map([[3, [{ effectiveDate: '2026-03-01', grossMonthlySalary: 5000 }]]]);
+  assert.equal(structureSalaryForMonth(resources, rates, 2026, 6, percents), 10249.9);
+  assert.equal(structureSalaryForMonth(resources, rates, 2026, 1, percents), 8999.9);
+  assert.equal(structureSalaryForMonth(resources, rates, 2026, 6, []), 0);
+  const importedSalary = new Map([[3, [{ effectiveDate: '2026-12-05', grossMonthlySalary: 3000 }]]]);
+  assert.equal(structureSalaryForMonth(resources, importedSalary, 2026, 1, percents), 9749.9);
+
+  const choices = buildStructureAccountChoices(
+    [
+      ...lines,
+      { account: '6132020', accountLabel: 'Loyer Nantes', category: 'external_purchases' },
+    ],
+    [{ account: '6270000', accountLabel: 'Frais bancaires', postLabel: 'Banque' }]
+  );
+  assert.deepEqual(
+    choices.map((item) => [item.account, item.selected]),
+    [
+      ['6064100', false],
+      ['6132020', false],
+      ['6270000', true],
+      ['6351110', false],
+    ]
+  );
+
+  assert.throws(
+    () => normalizeStructureAccount({ account: '641100', accountLabel: 'Salaires' }),
+    /salaires/
+  );
+});
+
+test('conserve le masquage du CA embarqué lors d’un enregistrement partiel', () => {
+  const stored = settingsFromRow({
+    employer_contribution_rate: 42,
+    employee_contribution_rate: 22,
+    vacation_bonus_rate: 10,
+    social_tax_rate: 0,
+    employer_meal_ticket_amount: 0,
+    rex_rate: 6,
+    show_embedded_revenue: false,
+  });
+  assert.equal(stored.showEmbeddedRevenue, false);
+
+  const partial = settingsToRow(2027, budgetSettingsPayload({ rexRate: 6 }, stored));
+  assert.equal(partial.show_embedded_revenue, false);
+
+  const hidden = settingsToRow(
+    2027,
+    budgetSettingsPayload({ showEmbeddedRevenue: false, rexRate: 10 }, { showEmbeddedRevenue: true })
+  );
+  assert.equal(hidden.show_embedded_revenue, false);
+
+  const shown = settingsToRow(2027, budgetSettingsPayload({ showEmbeddedRevenue: true }, stored));
+  assert.equal(shown.show_embedded_revenue, true);
 });
 
 test('reporte une charge mensuelle du mois choisi jusqu’à décembre', () => {

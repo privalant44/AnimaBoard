@@ -25,6 +25,8 @@ function forward(route = '') {
 
 router.get('/', forward(''));
 router.get('/settings', forward('settings'));
+router.get('/structure-costs', forward('structure-costs'));
+router.post('/structure-costs', forward('structure-costs'));
 router.post('/settings', forward('settings'));
 router.post('/lines', forward('lines'));
 router.post('/simulations', forward('simulations'));
